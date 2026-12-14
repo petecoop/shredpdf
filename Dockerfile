@@ -3,6 +3,7 @@ WORKDIR /docs
 COPY docs/package.json docs/package-lock.json ./
 RUN npm ci
 COPY docs/ ./
+COPY server/web/ /server/web/
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS build

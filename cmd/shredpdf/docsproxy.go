@@ -35,3 +35,16 @@ func isDevDocsRequest(r *http.Request) bool {
 	}
 	return false
 }
+
+// redirectDocsRoot sends /docs to /docs/, keeping any query string.
+func redirectDocsRoot(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/docs" {
+			u := *r.URL
+			u.Path = "/docs/"
+			http.Redirect(w, r, u.RequestURI(), http.StatusMovedPermanently)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

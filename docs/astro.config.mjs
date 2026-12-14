@@ -23,13 +23,17 @@ const prefixLinks = {
 export default defineConfig({
   base,
   trailingSlash: 'always',
+  // Allow the dev server to read the shared brand files in ../server/web.
+  vite: { server: { fs: { allow: ['.', '../server/web'] } } },
   markdown: { processor: satteri({ hastPlugins: [prefixLinks] }) },
   integrations: [
     starlight({
       title: 'ShredPDF',
-      logo: { src: './src/assets/logo.svg' },
+      logo: { src: '../server/web/logo.svg' },
       favicon: '/favicon.svg',
-      customCss: ['./src/styles/theme.css'],
+      // brand.css is shared with the playground in server/web.
+      customCss: ['../server/web/brand.css', './src/styles/theme.css'],
+      components: { SocialIcons: './src/components/SocialIcons.astro' },
       sidebar: [
         { label: 'Quickstart', slug: '' },
         { label: 'Installation', slug: 'install' },

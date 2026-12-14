@@ -1,0 +1,51 @@
+/*
+ * ShredPDF brand tokens, shared by the playground (server/web/style.css) and
+ * the documentation site (docs/src/styles/theme.css). Change colours here.
+ */
+:root {
+  /* Type */
+  --brand-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --brand-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --brand-radius: 7px;
+
+  /* Primary green */
+  --brand-primary: #176354;
+  --brand-primary-hover: #104b41;
+  --brand-primary-soft: #d9eee3;
+  --brand-on-primary: #ffffff;
+  --brand-highlight: #96d7b2;
+  --brand-focus: #52b09b;
+  --brand-hover: #edf5f1;
+
+  /* Neutrals, tinted green (light) */
+  --brand-bg: #ffffff;
+  --brand-ink: #192d2b;
+  --brand-text: #33494a;
+  --brand-muted: #526a68;
+  --brand-subtle: #84999a;
+  --brand-border-strong: #9cb5ae;
+  --brand-border: #cbd6d4;
+  --brand-line: #dce3e2;
+  --brand-canvas: #eaf0ef;
+  --brand-canvas-dot: #c8d4d3;
+  --brand-surface-alt: #f6f8f8;
+  --brand-surface: #f6faf8;
+  --brand-overlay: #e1f5ebf5;
+
+  /* Status */
+  --brand-danger: #a83126;
+  --brand-warning: #735014;
+  --brand-warning-bg: #fff6d9;
+
+  /* Dark palette, used by the docs' dark theme */
+  --brand-dark-bg: #151e1c;
+  --brand-dark-surface: #22302d;
+  --brand-dark-border: #34433f;
+  --brand-dark-subtle: #566a67;
+  --brand-dark-muted: #8a9d9a;
+  --brand-dark-text: #c3cecc;
+  --brand-dark-ink: #e9efee;
+  --brand-dark-primary: #3f9d86;
+  --brand-dark-primary-soft: #0f3a31;
+  --brand-dark-highlight: #b9e6cf;
+}

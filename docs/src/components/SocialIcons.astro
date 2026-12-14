@@ -1,0 +1,37 @@
+---
+// Adds a Playground link to the header when the docs are served by a ShredPDF
+// server that also serves the playground (`shredpdf serve --docs --playground`
+// or `task dev`). On a static host the link stays hidden.
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+
+const playground = new URL('../playground/', new URL(import.meta.env.BASE_URL.replace(/\/?$/, '/'), 'http://x')).pathname;
+---
+
+<a class="playground-link" href={playground} hidden data-playground-link>Playground</a>
+<Default />
+
+<script>
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-playground-link]')) {
+    fetch(link.href, { method: 'HEAD' })
+      .then((res) => { link.hidden = !res.ok; })
+      .catch(() => {});
+  }
+</script>
+
+<style>
+  .playground-link {
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    color: var(--sl-color-white);
+    text-decoration: none;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: var(--brand-radius);
+    padding: 0.3rem 0.75rem;
+  }
+  .playground-link:hover {
+    background: var(--sl-color-accent-low);
+  }
+  .playground-link[hidden] {
+    display: none;
+  }
+</style>

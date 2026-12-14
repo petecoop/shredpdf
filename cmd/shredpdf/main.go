@@ -172,6 +172,9 @@ func run(ctx context.Context, args []string) error {
 			mux.Handle("GET /docs/", http.StripPrefix("/docs/", http.FileServerFS(docs.Site)))
 			api = mux
 		}
+		if *serveDocs || docsProxyURL != nil {
+			api = redirectDocsRoot(api)
+		}
 		handler := server.Logging(api, nil)
 		srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: c.Timeout + 60*time.Second}
 		ln, err := net.Listen("tcp", *addr)
