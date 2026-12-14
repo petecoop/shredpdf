@@ -21,34 +21,57 @@ Use numbers, quoted strings, true, false and null in expressions. Supported oper
 
 ## Format with filters
 
-Apply filters from left to right with a pipe. Quotes around string arguments are required.
-
-| Expression | Result |
-| --- | --- |
-| `name \| upper` or `name \| lower` | Uppercase or lowercase text |
-| `name \| trim` | Text without leading and trailing whitespace |
-| `reference \| replace("-", " ")` | Text with every literal match replaced. The search string must be non-empty. |
-| `amount \| round(2)` | Number rounded to 0–15 places, default 0. Halfway values round away from zero. |
-| `rate \| percent(1)` | Text with 0–15 decimal places, default 0. A rate of 0.125 gives 12.5% with one place. |
-| `tags \| first` or `tags \| last` | First or last item, or null for an empty array |
-| `tags \| sort` or `items \| sort("price")` | New array in stable ascending order. Keys must all be numbers or all be strings. |
-| `items \| group_by("category")` | Array of groups with `key` and `items`, in first-seen order |
-| `name \| length` | Unicode characters, or item count for an array |
-| `reference \| default("Draft")` | Fallback for null or missing values |
-| `amount \| number(2)` | Fixed decimal places from 0 to 15 |
-| `amount \| currency("GBP")` or `currency("EUR", "de")` | Any ISO 4217 currency, formatted for a locale (default `en`) |
-| `issued \| date("long")` or `date("dd/MM/yyyy", "en-GB")` | ISO date or RFC3339 timestamp, formatted with a locale style or a pattern |
-| `tags \| join(", ")` | Scalar array joined with a separator |
-| `items \| sum("price")` | Sum of numeric fields |
-| `items \| where("active", true)` | Items with a matching scalar property |
-
-`currency` uses CLDR data. The currency code sets the decimal places: JPY has 0, GBP has 2 and KWD has 3. The optional locale, such as `de`, `fr-CA` or `en-IN`, sets the symbol, where it goes, the separators and the digit grouping. `1234.5 | currency("EUR", "de")` gives `1.234,50 €`. An unknown currency code is a render error.
-
-Numbers use float64. Calculate precision-sensitive financial amounts in your application.
+Filters run from left to right. This example keeps active items, adds their prices and formats the total in pounds.
 
 ```text
 {{ items | where("active", true) | sum("price") | currency("GBP") }}
 ```
+
+The **Input** column describes the value to the left of the pipe (`|`). Put arguments in parentheses and quote literal strings. A *scalar* is a string, number, boolean or null.
+
+| Filter | Input | Description | Example |
+| --- | --- | --- | --- |
+| `default` | Any value | Uses the fallback only for missing or null values. Keeps `0`, `false` and empty strings. | `ref \| default("Draft")` |
+| `upper` | Scalar | Converts [text](#text-filters) to uppercase. | `name \| upper` |
+| `lower` | Scalar | Converts [text](#text-filters) to lowercase. | `email \| lower` |
+| `trim` | Scalar | Removes leading and trailing whitespace from [text](#text-filters). | `name \| trim` |
+| `replace` | Scalar | Replaces every literal match in [text](#text-filters). The search string must be non-empty. | `ref \| replace("-", " ")` |
+| `length` | Scalar or array | Counts Unicode code points in text or items in an array. | `items \| length` |
+| `round` | Number | Returns a [rounded number](#numbers-and-percentages) for further calculations. Halfway values round away from zero. | `price \| round`<br>`price \| round(2)` |
+| `number` | Number | Returns text with a [fixed number of decimal places](#numbers-and-percentages), including trailing zeros. | `12.5 \| number(2)` → `12.50` |
+| `percent` | Number | Multiplies by 100 and formats the result as a [percentage](#numbers-and-percentages). | `0.126 \| percent` → `13%`<br>`0.126 \| percent(1)` → `12.6%` |
+| `currency` | Number | Formats an amount using a [currency code and optional locale](#currency). | `price \| currency("GBP")`<br>`price \| currency("GBP", "en-GB")` |
+| `date` | ISO date or RFC3339 timestamp string | Formats a date using a [style or pattern](#dates) and an optional locale. | `issued \| date("long")`<br>`issued \| date("long", "en-GB")` |
+| `first` | Array | Returns the first item, or null if empty. | `tags \| first` |
+| `last` | Array | Returns the last item, or null if empty. | `tags \| last` |
+| `join` | Array of scalars | Joins the items as text using the supplied separator. | `tags \| join(", ")` |
+| `sum` | Array of objects | Adds the [numeric property](#collections) on each item. An empty array gives zero. | `items \| sum("price")` |
+| `where` | Array of objects | Keeps items whose [property](#collections) equals the supplied scalar, including its type. | `items \| where("active", true)` |
+| `sort` | Array of numbers, strings or objects | Returns a sorted copy in ascending order. Values or [selected properties](#collections) must be all numbers or all strings. Ties keep their original order. | `tags \| sort`<br>`items \| sort("price")` |
+| `group_by` | Array of objects | [Groups items](#collections) by a scalar property. Each group has `key` and `items`. Groups appear in first-seen order. | `items \| group_by("category")` |
+
+### Text filters
+
+The text filters convert scalars to text before processing them. When inferring a schema, ShredPDF assumes string inputs for `upper`, `lower`, `trim` and `replace` unless you [declare a different type](#declare-a-field).
+
+### Numbers and percentages
+
+For `round`, `number` and `percent`, use an integer from 0 to 15 for the decimal places. Only `number` requires this argument. The other two default to zero places.
+
+Use `round` if you still need to do arithmetic. Use `number` or `percent` when you want to display the result as text. Numbers use float64. Calculate precision-sensitive financial amounts in your application.
+
+### Currency
+
+The first argument is an ISO 4217 currency code. It sets the number of decimal places. Japanese yen (`JPY`) use zero, British pounds (`GBP`) use two and Kuwaiti dinars (`KWD`) use three. An unknown code causes a render error.
+
+The optional second argument is a locale, which specifies a language and optionally a region. It controls the currency symbol, its position and how digits are grouped and separated. The default is `en`. Changing the locale changes how the same amount appears.
+
+```text
+{{ 1234.5 | currency("EUR") }}         → €1,234.50
+{{ 1234.5 | currency("EUR", "de") }}   → 1.234,50 €
+```
+
+These formatting rules come from [Unicode’s Common Locale Data & Rules (CLDR)](https://cldr.unicode.org/). You can look up currency codes and decimal places in [Unicode’s currency data](https://www.unicode.org/cldr/charts/latest/supplemental/detailed_territory_currency_information.html).
 
 ### Dates
 
@@ -85,6 +108,18 @@ Put literal words in single quotes and write `''` for an apostrophe. Any other u
 ```
 
 A regional locale such as `de-AT` falls back to its language, then to `en`. Times are shown in the offset of the timestamp you pass in.
+
+### Collections
+
+`where`, `sort`, `group_by` and `sum` accept a dotted property name such as `"product.price"`. Use the same path you would write for one item, without the loop variable.
+
+```text
+{% for item in items | sort("product.price") %}
+{{ item.product.name }} — {{ item.product.price | currency("GBP") }}
+{% endfor %}
+```
+
+See [working with collections](/expressions/#working-with-collections) for an example that filters, sorts and groups items by category.
 
 ## Declare a field
 
