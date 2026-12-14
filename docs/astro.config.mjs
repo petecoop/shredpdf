@@ -39,7 +39,6 @@ export default defineConfig({
         { label: 'Installation', slug: 'install' },
         { label: 'Running the server', slug: 'server' },
         { label: 'HTTP API', slug: 'http' },
-        { label: 'Playground', slug: 'playground' },
         { label: 'Templates', items: [
           { label: 'Values and fields', slug: 'values' },
           { label: 'Conditions and loops', slug: 'control-flow' },

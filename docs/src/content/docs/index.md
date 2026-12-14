@@ -42,7 +42,7 @@ These commands run on any `.odt` template. Only PDF output needs LibreOffice.
 | `shredpdf render letter.odt --data data.json --output out.odt` | Fills the template and saves an editable ODT |
 | `shredpdf render letter.odt --data data.json --output out.pdf` | Fills the template and exports a PDF |
 | `shredpdf convert out.odt --output out.pdf` | Exports an existing ODT to PDF without template processing |
-| `shredpdf serve --playground` | Opens a browser [playground](/playground/) to edit data and preview the result |
+| `shredpdf serve --playground` | Opens a browser [playground](/server/#playground) to edit data and preview the result |
 
 Pass `--data -` to read JSON from standard input.
 
@@ -55,7 +55,7 @@ Use `validate --schema schema.json` to check the template against your applicati
 
 ## Export a PDF
 
-PDF output needs LibreOffice Writer, its Java bindings and a JDK 17 or newer. See [PDF export outside Docker](/install/#pdf-export-outside-docker). To skip installing these, run the [playground](/playground/) or the [server](/server/) with Docker. For repeated requests, use a persistent [worker pool](/library/#pdf-export).
+PDF output needs LibreOffice Writer, its Java bindings and a JDK 17 or newer. See [PDF export outside Docker](/install/#pdf-export-outside-docker). To skip installing these, run the [playground](/server/#playground) or the [server](/server/) with Docker. For repeated requests, use a persistent [worker pool](/library/#pdf-export).
 
 ## Next steps
 

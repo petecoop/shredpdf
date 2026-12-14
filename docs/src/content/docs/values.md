@@ -20,7 +20,7 @@ Use numbers, quoted strings, true, false and null in expressions. Supported oper
 
 ## Declare a field
 
-Put each declaration in its own paragraph. Declarations disappear from rendered documents. Labels and types appear in the [playground](/playground/) and in inspection output.
+Put each declaration in its own paragraph. Declarations disappear from rendered documents. Labels and types appear in the [playground](/server/#playground) and in inspection output.
 
 ```text
 {% field customer.name type="text" label="Customer name" required=true %}

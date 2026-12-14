@@ -3,7 +3,7 @@ title: Running the server
 description: Run the ShredPDF HTTP server with Docker Compose, serve a folder of templates and tune the PDF worker pool.
 ---
 
-`shredpdf serve` runs the [HTTP API](/http/). Applications send JSON data and get back a rendered ODT or PDF. The server keeps a pool of LibreOffice workers running, so PDF requests don't wait for LibreOffice to start. It renders templates by name from a folder you provide and also accepts templates uploaded with each request. You can also enable the browser [playground](/playground/) and serve a copy of this documentation.
+`shredpdf serve` runs the [HTTP API](/http/). Applications send JSON data and get back a rendered ODT or PDF. The server keeps a pool of LibreOffice workers running, so PDF requests don't wait for LibreOffice to start. It renders templates by name from a folder you provide and also accepts templates uploaded with each request. You can also enable the browser [playground](#playground) and serve a copy of this documentation.
 
 ## Start with Docker Compose
 
@@ -43,7 +43,7 @@ The image runs `serve --addr :8080 --templates /templates --docs` by default. A 
 | --- | --- | --- |
 | `--addr` | `127.0.0.1:8080` | Address to listen on. Use `:8080` inside a container. |
 | `--templates` | none | Folder of named templates. Without it, the server accepts only uploads. |
-| `--playground` | off | Serves the [playground](/playground/) at `/playground/` |
+| `--playground` | off | Serves the [playground](#playground) at `/playground/` |
 | `--docs` | off | Serves this documentation at `/docs/`. Available in the Docker image and prebuilt binaries. |
 | `--no-pdf` | off | Disables PDF export and skips starting LibreOffice |
 | `--includes` | none | Folder of `.txt` [shared fragments](/control-flow/#include-shared-wording) |
@@ -68,6 +68,33 @@ Each `.odt` file in the templates folder is available by name. Request `?templat
 - In Docker, mount the folder read-only. The container runs as UID 10001, which needs permission to read the files and traverse the folder.
 
 Clients can also [upload a template](/http/#template-and-data) with each request. Uploads are never written to the templates folder.
+
+## Playground
+
+The playground is a browser page for trying out templates. It builds a form from a template's fields, checks your data against the template's schema and previews the PDF as you type.
+
+![The ShredPDF playground with the invoice example: data fields on the left and the rendered PDF preview on the right](../../assets/playground.png)
+
+Add `--playground` to the command and open `/playground/`, for example [localhost:18081/playground/](http://127.0.0.1:18081/playground/) with the Compose file above. To try it without a templates folder, run it locally and open [localhost:8080/playground/](http://127.0.0.1:8080/playground/):
+
+```sh
+shredpdf serve --playground
+```
+
+Without a templates folder, the playground loads a sample invoice. Choose **Source** to save that template and edit it in Writer. Use **Open template**, or drop an ODT onto the page, to load your own.
+
+With `--templates`, a search box in the header lists the folder. Press <kbd>/</kbd> to focus it, type part of a name, then choose a template with the mouse or with the arrow keys and <kbd>Enter</kbd>. The list refreshes each time you open the search box. After saving a template in Writer, choose it again to load the new version.
+
+Once a template is open:
+
+1. Edit the **Fields** form or paste an object into **JSON**. Use **Add item** to try repeating rows. Asterisks mark required fields.
+2. Choose **Validate data** to check the values against the template's schema. **Schema** shows the expected types. **AST** shows the parsed template operations, where they are in the document and how they nest.
+3. Leave **Live** on to refresh the preview after each edit, or turn it off and choose **Render**. The footer shows how long rendering and conversion took on the server.
+4. Choose **Save ODT** or **Save PDF** to download the result with your current values.
+
+The preview needs a browser that can show PDFs inline. With `--no-pdf`, inspection, validation and ODT downloads still work. Uploaded templates and data go only to the server you opened, and uploads are never saved to disk.
+
+Anyone who can reach the playground can list and download every template in the folder. Enable it for local template work rather than in production.
 
 ## Fonts
 
