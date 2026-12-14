@@ -5,7 +5,7 @@ description: Compile once, inspect inputs, render ODT files and export PDFs.
 
 ## Add the module
 
-Add `github.com/petecoop/shredpdf` to your application with Go 1.25 or newer. PDF export also needs [LibreOffice and Java](/install/#pdf-export-outside-docker) on the machine that runs it.
+Add `github.com/petecoop/shredpdf` to your application with Go 1.26 or newer. PDF export also needs [LibreOffice and Java](/install/#pdf-export-outside-docker) on the machine that runs it.
 
 ```sh
 go get github.com/petecoop/shredpdf@latest
@@ -43,6 +43,7 @@ Templates accept JSON-compatible maps and structs. Use JSON tags to match field 
 | --- | --- |
 | `t.Inspect()` | Return variables, locations, warnings and an inferred schema |
 | `t.AST()` | Return operations grouped by document part, without asset data or callbacks |
+| `t.RenderStrict(data)` | Check the schema and render with missing output checks. Use `t.RenderStrictContext(ctx, data)` for cancellation. |
 | `t.Validate(data)` | Check required fields and supported types after defaults |
 | `t.ValidateSchema(schema)` | Check references against an available `*shredpdf.Schema` |
 
@@ -84,4 +85,4 @@ handler := server.NewHandler(server.Options{
 mux.Handle("/docs/", http.StripPrefix("/docs", handler))
 ```
 
-Create the root with `os.OpenRoot` and keep it open for the handler lifetime. An `embed.FS` or another trusted `fs.FS` also works. `server.WithTemplates(pool, fsys)` is a shorthand for a handler with named templates, and `server.New(nil)` creates one with PDF disabled. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. The handler caches up to eight compiled templates of 2 MiB or less, keyed by the archive's SHA-256. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.
+Create the root with `os.OpenRoot` and keep it open for the handler lifetime. An `embed.FS` or another trusted `fs.FS` also works. `server.WithTemplates(pool, fsys)` is a shorthand for a handler with named templates, and `server.New(nil)` creates one with PDF disabled. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. Set `Strict`, `NoUploads`, `NoConvert` and `RenderTimeout` in `server.Options` to control rendering and accepted inputs. `NoUploads` disables the playground. The default render timeout is 30 seconds. Cancellation is cooperative and cannot interrupt a running custom callback. The handler caches up to eight templates of 2 MiB or less with an estimated compiled size of at most 8 MiB each, keyed by the archive's SHA-256. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.

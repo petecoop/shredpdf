@@ -1,4 +1,6 @@
 *
+!THIRD_PARTY_NOTICES.txt
+!LICENSE
 !go.mod
 !*.go
 !cmd/

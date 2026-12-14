@@ -30,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 10001 shredpdf && mkdir /templates
 COPY --from=build /out/shredpdf /usr/local/bin/shredpdf
+COPY LICENSE THIRD_PARTY_NOTICES.txt /usr/share/doc/shredpdf/
 ENV HOME=/home/shredpdf LANG=C.UTF-8
 USER shredpdf
 WORKDIR /home/shredpdf

@@ -19,7 +19,7 @@ func Logging(h http.Handler, logger *slog.Logger) http.Handler {
 		defer func() {
 			logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
 				slog.String("method", r.Method),
-				slog.String("path", r.URL.RequestURI()),
+				slog.String("path", r.URL.EscapedPath()),
 				slog.Int("status", rec.status),
 				slog.Int("bytes", rec.bytes),
 				slog.Float64("duration_ms", millis(time.Since(started))),

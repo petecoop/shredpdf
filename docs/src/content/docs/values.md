@@ -5,11 +5,12 @@ description: Write expressions, format values with filters, declare input fields
 
 ## Read input data
 
-Use double braces to output a value. A dot follows a path through nested objects. Quoted property keys are also supported.
+Use double braces to output a value. A dot follows a path through nested objects. Quoted property keys are also supported. See the [expression reference](/expressions/) for indexing, precedence, membership and error handling.
 
 ```text
 {{ customer.name }}
-{{ customer["name"] }}
+{{ customer["postal-code"] }}
+{{ invoice.items[0].name ?? "No items" }}
 {{ customer.phone ?? "No phone supplied" }}
 {{ (line.quantity * line.price) | currency("GBP") }}
 ```
@@ -25,6 +26,13 @@ Apply filters from left to right with a pipe. Quotes around string arguments are
 | Expression | Result |
 | --- | --- |
 | `name \| upper` or `name \| lower` | Uppercase or lowercase text |
+| `name \| trim` | Text without leading and trailing whitespace |
+| `reference \| replace("-", " ")` | Text with every literal match replaced. The search string must be non-empty. |
+| `amount \| round(2)` | Number rounded to 0–15 places, default 0. Halfway values round away from zero. |
+| `rate \| percent(1)` | Text with 0–15 decimal places, default 0. A rate of 0.125 gives 12.5% with one place. |
+| `tags \| first` or `tags \| last` | First or last item, or null for an empty array |
+| `tags \| sort` or `items \| sort("price")` | New array in stable ascending order. Keys must all be numbers or all be strings. |
+| `items \| group_by("category")` | Array of groups with `key` and `items`, in first-seen order |
 | `name \| length` | Unicode characters, or item count for an array |
 | `reference \| default("Draft")` | Fallback for null or missing values |
 | `amount \| number(2)` | Fixed decimal places from 0 to 15 |
@@ -53,7 +61,7 @@ Numbers use float64. Calculate precision-sensitive financial amounts in your app
 | `long` | December 14, 2026 | 14 December 2026 | 14. Dezember 2026 |
 | `full` | Monday, December 14, 2026 | Monday, 14 December 2026 | Montag, 14. Dezember 2026 |
 
-For a fixed layout, use a [CLDR date pattern](https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table), the same syntax as ICU, Java and JavaScript's `Intl`. Repeating a letter changes the width: `M` gives 3, `MM` gives 03, `MMM` gives Mar and `MMMM` gives March. Month and weekday names follow the locale.
+For a fixed layout, use the supported subset of [CLDR date patterns](https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table). The table lists common fields. Repeating a letter changes the width: `M` gives 3, `MM` gives 03, `MMM` gives Mar and `MMMM` gives March. Month and weekday names follow the locale.
 
 | Field | Letters | Example |
 | --- | --- | --- |

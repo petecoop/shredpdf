@@ -41,6 +41,7 @@ export default defineConfig({
         { label: 'HTTP API', slug: 'http' },
         { label: 'Templates', items: [
           { label: 'Values, filters and fields', slug: 'values' },
+          { label: 'Expression reference', slug: 'expressions' },
           { label: 'Conditions and loops', slug: 'control-flow' },
           { label: 'Tables and pages', slug: 'tables' },
           { label: 'Images', slug: 'images' },

@@ -10,7 +10,21 @@ import (
 )
 
 // Formatters are immutable once built, so one per locale is shared across renders.
-var currencyFormatters sync.Map
+var currencyFormatters = map[string]*currency.Formatter{}
+var formatterMu sync.Mutex
+
+func currencyFormatter(locale string) *currency.Formatter {
+	formatterMu.Lock()
+	defer formatterMu.Unlock()
+	if f := currencyFormatters[locale]; f != nil {
+		return f
+	}
+	f := currency.NewFormatter(currency.NewLocale(locale))
+	if len(currencyFormatters) < 128 {
+		currencyFormatters[strings.Clone(locale)] = f
+	}
+	return f
+}
 
 // formatCurrency renders an amount in any ISO 4217 currency using CLDR data:
 // the locale decides symbol, symbol position, separators and grouping, and the
@@ -23,7 +37,7 @@ func formatCurrency(a any, args []any) (any, error) {
 	code, _ := args[0].(string)
 	locale := "en"
 	if len(args) > 1 {
-		if locale, ok = args[1].(string); !ok || locale == "" {
+		if locale, ok = args[1].(string); !ok || locale == "" || len(locale) > 64 {
 			return nil, fmt.Errorf("currency locale must be a string")
 		}
 	}
@@ -31,9 +45,5 @@ func formatCurrency(a any, args []any) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unknown currency code %q", code)
 	}
-	f, ok := currencyFormatters.Load(locale)
-	if !ok {
-		f, _ = currencyFormatters.LoadOrStore(locale, currency.NewFormatter(currency.NewLocale(locale)))
-	}
-	return f.(*currency.Formatter).Format(amount.Round()), nil
+	return currencyFormatter(locale).Format(amount.Round()), nil
 }

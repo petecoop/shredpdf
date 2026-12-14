@@ -14,6 +14,7 @@ type expr struct {
 	call     Function
 	op, name string
 	value    any
+	path     []step
 	args     []*expr
 }
 
@@ -40,13 +41,20 @@ func (p *parser) accept(s string) bool {
 	return false
 }
 
-var precedence = map[string]int{"??": 1, "or": 2, "||": 2, "and": 3, "&&": 3, "==": 4, "!=": 4, "<": 5, ">": 5, "<=": 5, ">=": 5, "+": 6, "-": 6, "*": 7, "/": 7, "|": 9}
+var precedence = map[string]int{"??": 1, "or": 2, "||": 2, "and": 3, "&&": 3, "in": 4, "==": 4, "!=": 4, "<": 5, ">": 5, "<=": 5, ">=": 5, "+": 6, "-": 6, "*": 7, "/": 7, "|": 9}
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*$`)
-var filters = map[string]int{"number": 1, "sum": 1, "join": 1, "where": 2, "upper": 0, "lower": 0, "length": 0, "date": 1, "currency": 1, "default": 1}
+var filters = map[string]int{
+	"trim": 0, "replace": 2, "upper": 0, "lower": 0, "length": 0, "default": 1,
+	"round": 0, "percent": 0, "number": 1, "date": 1, "currency": 1,
+	"first": 0, "last": 0, "sort": 0, "group_by": 1, "sum": 1, "join": 1, "where": 2,
+}
 
 // Trailing arguments a built-in filter may omit.
-var optionalArgs = map[string]int{"currency": 1, "date": 1}
+var optionalArgs = map[string]int{"currency": 1, "date": 1, "round": 1, "percent": 1, "sort": 1}
 
+func unquote(t string) string {
+	return strings.NewReplacer("\\'", "'", "\\\"", "\"", "\\\\", "\\").Replace(t[1 : len(t)-1])
+}
 func parse(s string) (*expr, error) {
 	return registry{}.parse(s)
 }
@@ -75,6 +83,23 @@ func (p *parser) read(min int) (*expr, error) {
 	switch t {
 	case "":
 		return nil, fmt.Errorf("expected expression")
+	case "[":
+		e = &expr{op: "array"}
+		if !p.accept("]") {
+			for {
+				item, err := p.read(1)
+				if err != nil {
+					return nil, err
+				}
+				e.args = append(e.args, item)
+				if p.accept("]") {
+					break
+				}
+				if !p.accept(",") {
+					return nil, fmt.Errorf("expected comma or ]")
+				}
+			}
+		}
 	case "(":
 		var err error
 		e, err = p.read(1)
@@ -98,7 +123,7 @@ func (p *parser) read(min int) (*expr, error) {
 	default:
 		switch {
 		case t[0] == '\'' || t[0] == '"':
-			e = &expr{op: "literal", value: strings.NewReplacer("\\'", "'", "\\\"", "\"", "\\\\", "\\").Replace(t[1 : len(t)-1])}
+			e = &expr{op: "literal", value: unquote(t)}
 		case t[0] >= '0' && t[0] <= '9':
 			n, err := strconv.ParseFloat(t, 64)
 			if err != nil {
@@ -121,21 +146,11 @@ func (p *parser) read(min int) (*expr, error) {
 				e = &expr{op: "function", name: t, args: args, call: fn}
 				break
 			}
-			for p.accept(".") || p.accept("[") {
-				bracket := p.tokens[p.pos-1] == "["
-				k := p.take()
-				if bracket {
-					if !p.accept("]") {
-						return nil, fmt.Errorf("expected ]")
-					}
-					k = strings.Trim(k, "'\"")
-				}
-				if !identifier.MatchString(k) {
-					return nil, fmt.Errorf("invalid property %q", k)
-				}
-				t += "." + k
+			var err error
+			e, err = p.path(t)
+			if err != nil {
+				return nil, err
 			}
-			e = &expr{op: "path", name: t}
 		}
 	}
 	for precedence[p.peek()] >= min {
@@ -199,23 +214,9 @@ func (p *parser) arguments() ([]*expr, error) {
 type scope struct {
 	data   map[string]any
 	parent *scope
+	fields map[string]*field
 }
 
-func (s *scope) get(path string) any {
-	keys := strings.Split(path, ".")
-	for ; s != nil; s = s.parent {
-		v, ok := s.data[keys[0]]
-		if !ok {
-			continue
-		}
-		for _, k := range keys[1:] {
-			m, _ := v.(map[string]any)
-			v = m[k]
-		}
-		return v
-	}
-	return nil
-}
 func truth(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -246,20 +247,38 @@ func scalar(v any) (string, error) {
 	}
 	return "", fmt.Errorf("expected scalar, got %T", v)
 }
-func (e *expr) eval(s *scope) (any, error) {
+func (e *expr) eval(s *scope) (any, error) { return e.evaluate(s, false) }
+func (e *expr) evaluate(s *scope, required bool) (any, error) {
 	switch e.op {
 	case "literal":
 		return e.value, nil
 	case "path":
-		return s.get(e.name), nil
-	case "filter", "function":
+		v := s.get(e.path)
+		if required && v == nil {
+			if f := s.fields[e.name]; f != nil && f.required != nil && !*f.required {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("missing value %s", e.name)
+		}
+		return v, nil
+	case "array", "filter", "function":
+		if e.op == "filter" && e.name == "default" {
+			v, err := e.args[0].eval(s)
+			if err != nil || v != nil {
+				return v, err
+			}
+			return e.args[1].evaluate(s, required)
+		}
 		args := make([]any, len(e.args))
 		for j, arg := range e.args {
-			v, err := arg.eval(s)
+			v, err := arg.evaluate(s, required)
 			if err != nil {
 				return nil, err
 			}
 			args[j] = v
+		}
+		if e.op == "array" {
+			return args, nil
 		}
 		if e.call != nil {
 			result, err := e.call(args...)
@@ -269,6 +288,8 @@ func (e *expr) eval(s *scope) (any, error) {
 			return result, nil
 		}
 		switch e.name {
+		case "trim", "replace", "round", "percent", "sort", "group_by", "first", "last":
+			return extraFilter(e.name, args)
 		case "number", "join", "sum", "where":
 			return collection(e.name, args[0], args[1:])
 		case "currency":
@@ -310,7 +331,7 @@ func (e *expr) eval(s *scope) (any, error) {
 	}
 	var b any
 	if len(e.args) > 1 {
-		b, err = e.args[1].eval(s)
+		b, err = e.args[1].evaluate(s, required && e.op == "??")
 		if err != nil {
 			return nil, err
 		}
@@ -320,6 +341,23 @@ func (e *expr) eval(s *scope) (any, error) {
 		return b, nil
 	case "and", "&&", "or", "||":
 		return truth(b), nil
+	case "in":
+		items, ok := b.([]any)
+		if !ok {
+			return nil, fmt.Errorf("in expects an array")
+		}
+		if _, err := scalar(a); err != nil {
+			return nil, err
+		}
+		for _, v := range items {
+			if _, err := scalar(v); err != nil {
+				return nil, err
+			}
+			if v == a {
+				return true, nil
+			}
+		}
+		return false, nil
 	case "==", "!=":
 		if _, err := scalar(a); err != nil {
 			return nil, err
@@ -362,12 +400,6 @@ func (e *expr) eval(s *scope) (any, error) {
 	return n, nil
 }
 func filter(name string, a, b any) (any, error) {
-	if name == "default" {
-		if a == nil {
-			return b, nil
-		}
-		return a, nil
-	}
 	if name == "length" {
 		if items, ok := a.([]any); ok {
 			return float64(len(items)), nil

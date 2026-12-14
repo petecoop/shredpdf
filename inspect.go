@@ -3,6 +3,7 @@ package shredpdf
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,38 +31,79 @@ type Inspection struct {
 	Schema    *Schema     `json:"schema"`
 	Warnings  []string    `json:"warnings,omitempty"`
 }
+type alias struct {
+	path     string
+	filtered bool
+	// A group is synthetic. Only its items property refers to the input array.
+	group bool
+}
 type inspector struct {
 	fields map[string]*field
 	Inspection
 	vars    map[string]*Variable
-	aliases map[string]string
+	aliases map[string]alias
 }
 
 func (t *Template) Inspect() Inspection {
-	i := inspector{fields: t.fields, vars: map[string]*Variable{}, aliases: map[string]string{}, Inspection: Inspection{Schema: &Schema{Type: "object"}, Variables: []*Variable{}}}
+	i := inspector{fields: t.fields, vars: map[string]*Variable{}, aliases: map[string]alias{}, Inspection: Inspection{Schema: &Schema{Type: "object"}, Variables: []*Variable{}}}
 	for _, file := range []string{"content.xml", "styles.xml"} {
 		if n := t.parts[file]; n != nil {
-			i.aliases = map[string]string{}
+			i.aliases = map[string]alias{}
 			i.visit(n, true)
 		}
 	}
 	return i.Inspection
 }
-func (i *inspector) path(s string) string {
-	head, tail, ok := strings.Cut(s, ".")
+func (i *inspector) resolve(e *expr) alias {
+	head := e.path[0].key
 	if head == "loop" {
-		return ""
+		return alias{}
 	}
-	if a, found := i.aliases[head]; found {
-		if a == "" {
-			return ""
+	a, found := i.aliases[head]
+	if !found {
+		a.path = head
+	}
+	if a.path == "" {
+		return a
+	}
+	tail := e.path[1:]
+	if a.group {
+		if len(tail) == 0 || tail[0].key != "items" {
+			return alias{}
 		}
-		if ok {
-			return a + "." + tail
+		tail = tail[1:]
+		a.group = false
+	}
+	for _, part := range tail {
+		if part.index >= 0 {
+			a.path += "[]"
+			a.filtered = true
+		} else {
+			a.path += property(part.key)
+		}
+	}
+	return a
+}
+func (i *inspector) source(e *expr) alias {
+	filtered := false
+	for e.op == "filter" && (e.name == "where" || e.name == "sort") {
+		filtered = filtered || e.name == "where"
+		e = e.args[0]
+	}
+	if e.op == "filter" && (e.name == "first" || e.name == "last") {
+		a := i.source(e.args[0])
+		if a.path != "" {
+			a.path += "[]"
+			a.filtered = true
 		}
 		return a
 	}
-	return s
+	if e.op != "path" {
+		return alias{}
+	}
+	a := i.resolve(e)
+	a.filtered = a.filtered || filtered
+	return a
 }
 func (i *inspector) add(path, kind, loc string, required bool) {
 	if path == "" {
@@ -97,9 +139,32 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 	}
 	v.Required = v.Required || required
 	s := i.Schema
-	for _, k := range strings.Split(path, ".") {
-		array := strings.HasSuffix(k, "[]")
-		k = strings.TrimSuffix(k, "[]")
+	parts := schemaSteps(path)
+	// Each array's presence is inferred at its use site. Requiring an
+	// item property must never make the collection itself mandatory.
+	start := 0
+	for j, part := range parts {
+		if part.index == -2 {
+			start = j + 1
+		}
+	}
+	prefix := ""
+	for j, part := range parts {
+		if part.index == -2 {
+			prefix += "[]"
+			s.Type = "array"
+			if s.Items == nil {
+				s.Items = &Schema{}
+			}
+			s = s.Items
+			continue
+		}
+		k := part.key
+		if j == 0 {
+			prefix = k
+		} else {
+			prefix += property(k)
+		}
 		s.Type = "object"
 		if s.Properties == nil {
 			s.Properties = map[string]*Schema{}
@@ -107,21 +172,16 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 		if s.Properties[k] == nil {
 			s.Properties[k] = &Schema{}
 		}
-		if required {
-			j := sort.SearchStrings(s.Required, k)
-			if j == len(s.Required) || s.Required[j] != k {
+		declaration := i.fields[prefix]
+		optional := declaration != nil && declaration.required != nil && !*declaration.required
+		if required && j >= start && !optional {
+			pos := sort.SearchStrings(s.Required, k)
+			if pos == len(s.Required) || s.Required[pos] != k {
 				s.Required = append(s.Required, k)
 				sort.Strings(s.Required)
 			}
 		}
 		s = s.Properties[k]
-		if array {
-			s.Type = "array"
-			if s.Items == nil {
-				s.Items = &Schema{}
-			}
-			s = s.Items
-		}
 	}
 	if f != nil {
 		s.Title = f.label
@@ -140,26 +200,44 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 }
 func (i *inspector) expression(e *expr, kind, loc string, required bool) {
 	if e.op == "path" {
-		i.add(i.path(e.name), kind, loc, required)
+		a := i.resolve(e)
+		if a.path != "" {
+			// Infer the array even when a template only indexes into it.
+			for j, part := range e.path {
+				if part.index >= 0 {
+					prefix := *e
+					prefix.path = e.path[:j]
+					parent := i.resolve(&prefix)
+					i.add(parent.path, "array", loc, required && !parent.filtered)
+				}
+			}
+			i.add(a.path, kind, loc, required && !a.filtered)
+		}
 		return
 	}
-	if e.op == "filter" && (e.name == "sum" || e.name == "where") {
+	if e.op == "filter" && (e.name == "sum" || e.name == "where" || e.name == "group_by" || e.name == "sort") && len(e.args) > 1 {
 		if key, ok := e.args[1].value.(string); ok {
-			path := i.source(e.args[0])
-			if path != "" {
-				kind := "number"
+			source := i.source(e.args[0])
+			if source.path != "" {
+				hint := ""
+				if e.name == "sum" {
+					hint = "number"
+				}
 				if e.name == "where" {
-					kind = ""
 					switch e.args[2].value.(type) {
 					case bool:
-						kind = "boolean"
+						hint = "boolean"
 					case string:
-						kind = "string"
+						hint = "string"
 					case float64:
-						kind = "number"
+						hint = "number"
 					}
 				}
-				i.add(path+"[]."+key, kind, loc, required)
+				path := source.path + "[]"
+				for _, k := range strings.Split(key, ".") {
+					path += property(k)
+				}
+				i.add(path, hint, loc, required && !source.filtered && (e.name == "sum" || e.name == "sort"))
 			}
 		}
 	}
@@ -168,15 +246,26 @@ func (i *inspector) expression(e *expr, kind, loc string, required bool) {
 		req := required
 		switch e.op {
 		case "filter":
-			if j == 0 {
-				hint = map[string]string{"upper": "string", "lower": "string", "currency": "number", "date": "date", "number": "number", "sum": "array", "where": "array", "join": "array"}[e.name]
-				if e.name == "default" {
-					req = false
-				}
+			if e.name == "default" {
+				hint = kind
+				req = false
+			} else if j == 0 {
+				hint = filterTypes[e.name]
+			} else if e.name == "number" || e.name == "round" || e.name == "percent" {
+				hint = "number"
+			}
+		case "in":
+			if j == 1 {
+				hint = "array"
+			}
+		case "and", "or", "&&", "||":
+			if j > 0 {
+				req = false
 			}
 		case "+", "-", "*", "/", "<", ">", "<=", ">=":
 			hint = "number"
 		case "??":
+			hint = kind
 			req = false
 		case "unary":
 			if e.name == "-" {
@@ -186,15 +275,13 @@ func (i *inspector) expression(e *expr, kind, loc string, required bool) {
 		i.expression(a, hint, loc, req)
 	}
 }
-func (i *inspector) source(e *expr) string {
-	for e.op == "filter" && e.name == "where" {
-		e = e.args[0]
-	}
-	if e.op == "path" {
-		return i.path(e.name)
-	}
-	return ""
+
+var filterTypes = map[string]string{
+	"upper": "string", "lower": "string", "trim": "string", "replace": "string",
+	"currency": "number", "date": "date", "number": "number", "round": "number", "percent": "number",
+	"sum": "array", "where": "array", "join": "array", "sort": "array", "group_by": "array", "first": "array", "last": "array",
 }
+
 func (i *inspector) visit(n *node, required bool) {
 	if f := n.field; f != nil {
 		i.add(f.path, f.kind, n.loc, false)
@@ -209,7 +296,7 @@ func (i *inspector) visit(n *node, required bool) {
 		case "for", "rows", "page":
 			kind = "array"
 		}
-		i.expression(n.value, kind, n.loc, required)
+		i.expression(n.value, kind, n.loc, required && !(kind == "array" && len(n.other) > 0))
 		if n.kind == "set" {
 			i.aliases[n.name] = i.source(n.value)
 			return
@@ -219,13 +306,20 @@ func (i *inspector) visit(n *node, required bool) {
 	switch n.kind {
 	case "for", "page", "rows":
 		i.aliases = maps.Clone(outer)
-		path := i.source(n.value)
-		if path != "" {
-			path += "[]"
+		var item alias
+		if n.value.op == "filter" && n.value.name == "group_by" {
+			item = i.source(n.value.args[0])
+			item.group = true
 		} else {
+			item = i.source(n.value)
+			if item.path != "" {
+				item.path += "[]"
+			}
+		}
+		if item.path == "" {
 			i.Warnings = append(i.Warnings, n.loc+": cannot infer computed collection fields")
 		}
-		i.aliases[n.name] = path
+		i.aliases[n.name] = item
 	case "if":
 		i.aliases = maps.Clone(outer)
 	}
@@ -257,12 +351,15 @@ func (s *Schema) validate(data any, path string) error {
 		obj, ok = data.(map[string]any)
 		if ok {
 			for _, key := range s.Required {
-				if _, present := obj[key]; !present {
+				if v, present := obj[key]; !present || v == nil {
 					return fmt.Errorf("%s.%s is required", path, key)
 				}
 			}
 			for key, value := range obj {
 				if child := s.Properties[key]; child != nil {
+					if value == nil && !slices.Contains(s.Required, key) {
+						continue
+					}
 					if err := child.validate(value, path+"."+key); err != nil {
 						return err
 					}
@@ -305,19 +402,20 @@ func (s *Schema) validate(data any, path string) error {
 func (t *Template) ValidateSchema(available *Schema) error {
 	for _, v := range t.Inspect().Variables {
 		s := available
-		for _, k := range strings.Split(v.Path, ".") {
+		for _, part := range schemaSteps(v.Path) {
 			if s == nil {
 				return fmt.Errorf("unknown field %s", v.Path)
 			}
-			s = s.Properties[strings.TrimSuffix(k, "[]")]
-			if s == nil {
-				return fmt.Errorf("unknown field %s", v.Path)
-			}
-			if strings.HasSuffix(k, "[]") {
+			if part.index == -2 {
 				if s.Type != "array" {
 					return fmt.Errorf("%s needs an array", v.Path)
 				}
 				s = s.Items
+			} else {
+				s = s.Properties[part.key]
+				if s == nil {
+					return fmt.Errorf("unknown field %s", v.Path)
+				}
 			}
 		}
 		kind := v.Type

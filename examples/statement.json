@@ -1,0 +1,24 @@
+{
+  "period": "2026-12-31",
+  "accounts": [
+    {
+      "name": "Orchard Studio",
+      "entries": [
+        {
+          "date": "2026-12-18",
+          "description": "Payment received",
+          "amount": -90
+        },
+        {
+          "date": "2026-12-05",
+          "description": "Design",
+          "amount": 120
+        }
+      ]
+    },
+    {
+      "name": "Hilltop Print",
+      "entries": []
+    }
+  ]
+}

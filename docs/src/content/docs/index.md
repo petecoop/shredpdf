@@ -11,7 +11,7 @@ Install ShredPDF using one of the following methods:
 
 - [Docker image](/install/#docker-image), which includes LibreOffice for PDF export
 - [Prebuilt binary](/install/#prebuilt-binary) for Linux or macOS
-- [go install](/install/#go-install) with Go 1.25 or newer
+- [go install](/install/#go-install) with Go 1.26 or newer
 - [Go library](/install/#go-library) to render from your own application
 
 ## Write your first template
@@ -42,7 +42,11 @@ These commands run on any `.odt` template. Only PDF output needs LibreOffice.
 | `shredpdf render letter.odt --data data.json --output out.odt` | Fills the template and saves an editable ODT |
 | `shredpdf render letter.odt --data data.json --output out.pdf` | Fills the template and exports a PDF |
 | `shredpdf convert out.odt --output out.pdf` | Exports an existing ODT to PDF without template processing |
-| `shredpdf serve --playground` | Opens a browser [playground](/server/#playground) to edit data and preview the result |
+| `shredpdf serve --playground` | Serves a browser [playground](/server/#playground) to edit data and preview the result |
+
+For `serve --playground`, open [localhost:8080/playground/](http://127.0.0.1:8080/playground/).
+
+Use `validate letter.odt --data data.json --strict` to check the data and try the selected expressions in memory. Add `--strict` to `render` to reject missing output values before saving. Ordinary rendering leaves missing paths blank.
 
 Pass `--data -` to read JSON from standard input.
 

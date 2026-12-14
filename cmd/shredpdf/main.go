@@ -41,11 +41,11 @@ func versionString() string {
 
 const usage = `Usage: shredpdf <command> [file.odt] [options]
   inspect   file.odt
-  validate  file.odt [--data data.json] [--schema schema.json]
-  render    file.odt --data data.json --output result.odt|result.pdf
+  validate  file.odt [--strict] [--data data.json] [--schema schema.json]
+  render    file.odt [--strict] --data data.json --output result.odt|result.pdf
   convert   file.odt --output result.pdf
   version
-  serve     [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--samples DIR] [--docs] [--includes DIR] [--log-format text|json]
+  serve     [--strict] [--no-uploads] [--no-convert] [--render-timeout 30s] [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--samples DIR] [--docs] [--includes DIR] [--log-format text|json]
 Use - for JSON on stdin. Run shredpdf serve --help for pool options.`
 
 func main() {
@@ -77,6 +77,10 @@ func run(ctx context.Context, args []string) error {
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	templates := flags.String("templates", "", "directory of named ODT templates (disabled by default)")
 	samples := flags.String("samples", "", "playground: directory of JSON sample data named like the templates, e.g. invoice.json")
+	strict := flags.Bool("strict", false, "validate data and check selected expressions while rendering")
+	noUploads := flags.Bool("no-uploads", false, "accept named templates only")
+	noConvert := flags.Bool("no-convert", false, "disable the direct PDF conversion endpoint")
+	renderTimeout := flags.Duration("render-timeout", 30*time.Second, "time limit for ODT rendering")
 	noPDF := flags.Bool("no-pdf", false, "disable PDF service")
 	logFormat := flags.String("log-format", "text", "server log format: text or json")
 	schemaPath := flags.String("schema", "", "available input schema JSON path")
@@ -101,6 +105,9 @@ func run(ctx context.Context, args []string) error {
 		path = flags.Arg(0)
 	} else if flags.NArg() != 0 {
 		return errors.New(usage)
+	}
+	if *renderTimeout <= 0 {
+		return errors.New("--render-timeout must be positive")
 	}
 	engine := shredpdf.New()
 	if *includes != "" {
@@ -129,6 +136,9 @@ func run(ctx context.Context, args []string) error {
 	if cmd == "serve" {
 		if path != "" {
 			return errors.New(usage)
+		}
+		if *noUploads && (*templates == "" || *playground) {
+			return errors.New("--no-uploads requires --templates and is incompatible with --playground")
 		}
 		var docsProxyURL *url.URL
 		if *docsProxy != "" {
@@ -175,7 +185,10 @@ func run(ctx context.Context, args []string) error {
 			defer pool.Close()
 			converter = pool
 		}
-		var api http.Handler = server.NewHandler(server.Options{Engine: engine, Templates: files, Converter: converter, Playground: *playground, Samples: sampleFiles})
+		var api http.Handler = server.NewHandler(server.Options{
+			NoUploads: *noUploads, NoConvert: *noConvert, Strict: *strict, RenderTimeout: *renderTimeout,
+			Engine: engine, Templates: files, Converter: converter, Playground: *playground, Samples: sampleFiles,
+		})
 		switch {
 		case docsProxyURL != nil:
 			api = docsDevProxy(docsProxyURL, api)
@@ -189,7 +202,11 @@ func run(ctx context.Context, args []string) error {
 			api = redirectDocsRoot(api)
 		}
 		handler := server.Logging(api, nil)
-		srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: c.Timeout + 60*time.Second}
+		timeout := c.Timeout
+		if timeout == 0 {
+			timeout = 30 * time.Second
+		}
+		srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: timeout + *renderTimeout + 60*time.Second}
 		ln, err := net.Listen("tcp", *addr)
 		if err != nil {
 			return err
@@ -213,7 +230,7 @@ func run(ctx context.Context, args []string) error {
 			return err
 		case <-ctx.Done():
 			slog.Info("shutting down")
-			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			shutdown, cancel := context.WithTimeout(context.Background(), timeout+*renderTimeout+10*time.Second)
 			defer cancel()
 			return srv.Shutdown(shutdown)
 		}
@@ -237,6 +254,9 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if *data != "" && values == nil {
+		return errors.New("data must be a JSON object")
+	}
 	var doc shredpdf.Document
 	if cmd == "convert" {
 		b, err := os.ReadFile(path)
@@ -251,6 +271,14 @@ func run(ctx context.Context, args []string) error {
 		t, err := engine.Open(path)
 		if err != nil {
 			return err
+		}
+		render := func() (shredpdf.Document, error) {
+			ctx, cancel := context.WithTimeout(ctx, *renderTimeout)
+			defer cancel()
+			if *strict {
+				return t.RenderStrictContext(ctx, values)
+			}
+			return t.RenderContext(ctx, values)
 		}
 		switch cmd {
 		case "inspect":
@@ -272,14 +300,19 @@ func run(ctx context.Context, args []string) error {
 				}
 			}
 			if *data != "" {
-				if err = t.Validate(values); err != nil {
+				if *strict {
+					_, err = render()
+				} else {
+					err = t.Validate(values)
+				}
+				if err != nil {
 					return err
 				}
 			}
 			fmt.Println("OK")
 			return nil
 		case "render":
-			doc, err = t.RenderContext(ctx, values)
+			doc, err = render()
 			if err != nil {
 				return err
 			}

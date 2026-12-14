@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type Config struct {
 	Office, Java, Classpath, LibraryPath string
 }
 type Pool struct {
+	ready  atomic.Int32
 	cfg    Config
 	free   chan *worker
 	ctx    context.Context
@@ -106,6 +108,9 @@ func NewPool(ctx context.Context, c Config) (*Pool, error) {
 		w := <-p.free
 		startup, done := context.WithTimeout(ctx, c.Timeout)
 		err := w.start(startup, c)
+		if err == nil {
+			p.ready.Add(1)
+		}
 		// Offset the initial retirement thresholds so busy peers rarely recycle together.
 		w.jobs = j * c.RestartAfter / c.Workers
 		done()
@@ -193,6 +198,9 @@ func (w *worker) stop() {
 	}
 	*w = worker{}
 }
+
+// Ready reports whether the pool has a warmed worker, including busy workers.
+func (p *Pool) Ready() bool { return p.ctx.Err() == nil && p.ready.Load() > 0 }
 func (p *Pool) Close() error {
 	p.once.Do(func() {
 		p.cancel()
@@ -216,6 +224,10 @@ func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error
 		return nil, errors.New("pool closed")
 	case w = <-p.free:
 	}
+	if p.ctx.Err() != nil {
+		p.free <- w
+		return nil, errors.New("pool closed")
+	}
 	if err = ctx.Err(); err != nil {
 		p.free <- w
 		return nil, err
@@ -226,23 +238,27 @@ func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error
 			return
 		}
 		// The slot remains checked out until the replacement is ready. Close drains all slots.
+		p.ready.Add(-1)
 		go func() {
 			w.stop()
-			if p.ctx.Err() == nil {
+			for p.ctx.Err() == nil {
 				startup, done := context.WithTimeout(p.ctx, p.cfg.Timeout)
-				if w.start(startup, p.cfg) != nil {
-					w.stop()
-				}
+				err := w.start(startup, p.cfg)
 				done()
+				if err == nil {
+					p.ready.Add(1)
+					break
+				}
+				w.stop()
+				select {
+				case <-p.ctx.Done():
+				case <-time.After(time.Second):
+				}
 			}
 			p.free <- w
 		}()
 	}()
-	if w.dir == "" {
-		if err = w.start(ctx, p.cfg); err != nil {
-			return nil, err
-		}
-	}
+
 	src, dst := filepath.Join(w.dir, "input.odt"), filepath.Join(w.dir, "output.pdf")
 	defer os.Remove(src)
 	defer os.Remove(dst)

@@ -48,11 +48,7 @@ func collection(name string, a any, args []any) (any, error) {
 	result := []any{}
 	keys := strings.Split(key, ".")
 	for _, item := range items {
-		v := item
-		for _, k := range keys {
-			m, _ := v.(map[string]any)
-			v = m[k]
-		}
+		v := lookup(item, keys)
 		if name == "sum" {
 			n, ok := v.(float64)
 			if !ok {

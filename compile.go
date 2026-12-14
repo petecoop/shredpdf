@@ -197,42 +197,44 @@ func collect(n *node, b *strings.Builder, runs *[]run) error {
 const pageBreakXML = `<text:p xmlns:text="` + textNS + `" text:style-name="ShredPDFPageBreak"/>`
 
 var markers = regexp.MustCompile(`\{[{%#]`)
-var smart = strings.NewReplacer("‘", "'", "’", "'", "“", "\"", "”", "\"", "\u00a0", " ")
 var loopRE = regexp.MustCompile(`^([a-zA-Z_]\w*)\s+in\s+(.+)$`)
 var dimension = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:cm|mm|in|pt)$`)
 
-// Find a closing delimiter outside quoted strings. Offsets remain in the original UTF-8 text.
-func closing(s, delim string) int {
+// Normalize Writer's typographic delimiters only outside literal text.
+// Keep byte offsets in the original paragraph for patching styled runs.
+func tagText(s, delim string) (string, int) {
+	var b strings.Builder
 	var quote rune
 	escaped := false
 	for i, r := range s {
-		if escaped {
-			escaped = false
-			continue
-		}
-		switch r {
-		case '‘', '’':
-			r = '\''
-		case '“', '”':
-			r = '"'
-		}
 		if quote != 0 {
-			if r == '\\' {
+			if escaped {
+				escaped = false
+			} else if r == '\\' {
 				escaped = true
-			} else if r == quote {
+			} else if r == quote || (quote == '\'' && r == '’') || (quote == '"' && r == '”') {
+				r = quote
 				quote = 0
 			}
-			continue
+		} else {
+			if strings.HasPrefix(s[i:], delim) {
+				return strings.TrimSpace(b.String()), i
+			}
+			switch r {
+			case '‘', '’':
+				r = '\''
+			case '“', '”':
+				r = '"'
+			case '\u00a0':
+				r = ' '
+			}
+			if r == '\'' || r == '"' {
+				quote = r
+			}
 		}
-		if r == '\'' || r == '"' {
-			quote = r
-			continue
-		}
-		if strings.HasPrefix(s[i:], delim) {
-			return i
-		}
+		b.WriteRune(r)
 	}
-	return -1
+	return "", -1
 }
 func (c *compiler) token(s string) (*node, int, error) {
 	if s[:2] == "{#" {
@@ -246,12 +248,12 @@ func (c *compiler) token(s string) (*node, int, error) {
 	if s[:2] == "{%" {
 		kind, delim = "", "%}"
 	}
-	i := closing(s[2:], delim)
+	arg, i := tagText(s[2:], delim)
 	if i < 0 {
 		return nil, 0, fmt.Errorf("unclosed %s", s[:2])
 	}
 	end := i + 4
-	arg := strings.TrimSpace(smart.Replace(s[2 : 2+i]))
+
 	if kind == "" {
 		fields := strings.Fields(arg)
 		if len(fields) == 0 {
@@ -276,8 +278,8 @@ func (c *compiler) token(s string) (*node, int, error) {
 	case "set":
 		name, val, ok := strings.Cut(arg, "=")
 		n.name = strings.TrimSpace(name)
-		if !ok || !identifier.MatchString(n.name) || n.name == "loop" {
-			return nil, 0, fmt.Errorf("expected set name = expression")
+		if !ok || !binding(n.name) {
+			return nil, 0, fmt.Errorf("expected set name = expression with a non-reserved name")
 		}
 		arg = val
 	case "field":
@@ -296,8 +298,8 @@ func (c *compiler) token(s string) (*node, int, error) {
 		return n, end, nil
 	case "for", "row", "rows", "page":
 		a := loopRE.FindStringSubmatch(arg)
-		if a == nil {
-			return nil, 0, fmt.Errorf("expected name in collection")
+		if a == nil || !binding(a[1]) {
+			return nil, 0, fmt.Errorf("expected a non-reserved name in collection")
 		}
 		n.name = a[1]
 		arg = a[2]
@@ -305,12 +307,17 @@ func (c *compiler) token(s string) (*node, int, error) {
 			n.kind = "repeat"
 		}
 	case "image", "qr", "barcode":
-		parts := strings.Fields(arg)
-		if len(parts) == 0 {
-			return nil, 0, fmt.Errorf("image requires a value")
-		}
-		arg = parts[0]
-		for _, opt := range parts[1:] {
+		// Read dimensions backwards so quoted keys and filter arguments can contain spaces.
+		for {
+			split := strings.LastIndexAny(arg, " \t\n")
+			if split < 0 {
+				break
+			}
+			opt := arg[split+1:]
+			if !strings.HasPrefix(opt, "width=") && !strings.HasPrefix(opt, "height=") {
+				break
+			}
+			arg = strings.TrimSpace(arg[:split])
 			key, v, ok := strings.Cut(opt, "=")
 			if len(v) >= 2 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
 				v = v[1 : len(v)-1]
@@ -390,13 +397,13 @@ func (c *compiler) paragraph(p, row *node) error {
 			target.name = t.name
 			target.loc = p.loc
 			t = nil
-		case "field", "pagebreak", "include":
+		case "field", "pagebreak", "include", "page", "endpage":
 			if strings.TrimSpace(s[:start]) != "" || strings.TrimSpace(s[end:]) != "" {
 				return fmt.Errorf("%s: %s needs its own paragraph", p.loc, t.kind)
 			}
 			*p = *t
 			return nil
-		case "if", "elseif", "for", "page", "endpage", "empty", "else", "endif", "endfor", "set", "comment":
+		case "if", "elseif", "for", "empty", "else", "endif", "endfor", "set", "comment":
 			if strings.TrimSpace(s[:start]) == "" && strings.TrimSpace(s[end:]) == "" {
 				*p = *t
 				return nil

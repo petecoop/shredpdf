@@ -8,6 +8,7 @@ The HTTP API inspects, validates and renders templates. To start a server, see [
 | Endpoint | Returns |
 | --- | --- |
 | [`GET /health`](#get-health) | Server status |
+| [`GET /ready`](#get-ready) | Worker readiness |
 | [`POST /templates/inspect`](#post-templatesinspect) | A template's variables and the JSON Schema of its input |
 | [`POST /templates/validate`](#post-templatesvalidate) | Whether a template compiles and the data matches it |
 | [`POST /render/odt`](#post-renderodt) | The filled template as an ODT |
@@ -17,7 +18,7 @@ The HTTP API inspects, validates and renders templates. To start a server, see [
 
 ## Template and data
 
-Every endpoint except `/health` needs a template. Send either a named template from the server's templates folder or an uploaded file.
+Every endpoint except `/health` and `/ready` needs a template. Send either a named template from the server's templates folder or an uploaded file.
 
 ### Named template
 
@@ -31,7 +32,7 @@ curl -fsS 'http://127.0.0.1:18081/render/pdf?template=invoice' \
 
 Data can also come from these sources:
 
-- **`vars` query parameter:** a URL-encoded JSON object. It takes precedence over the body and is the only way to send data with `GET /`. URLs often appear in logs, so prefer the body for private data.
+- **`vars` query parameter:** a URL-encoded JSON object. It takes precedence over the body and is the only way to send data with `GET /`. ShredPDF excludes query strings from its request logs, but proxies and browser history may retain URLs, so prefer the body for private data.
 - **Multipart `data` field:** used when the request is `multipart/form-data` without a file.
 
 ### Uploaded template
@@ -49,7 +50,7 @@ curl -fsS -F template=@invoice.odt -F 'data=<invoice.json' \
   http://127.0.0.1:18081/render/pdf -o invoice.pdf
 ```
 
-Uploads are compiled for the request and never saved. The server caches recently compiled templates, so uploading the same file again skips compilation.
+With `--no-uploads` only named templates are accepted. Uploaded files are never stored in the templates folder. Multipart parsing can spill to temporary disk and PDF workers use temporary files. The server caches recently compiled templates, so uploading the same file again skips compilation.
 
 ## GET /health
 
@@ -58,6 +59,10 @@ Returns `200` with whether PDF export is available. `pdf` is `false` when the se
 ```json
 { "ok": true, "pdf": true }
 ```
+
+## GET /ready
+
+Returns `200` with `{"ready":true}` if PDF export is disabled or the pool has at least one warmed worker. Busy workers count as ready. Returns `503` with `{"ready":false}` while all workers are restarting. This is a pool state check and does not run a conversion.
 
 ## POST /templates/inspect
 
@@ -123,9 +128,20 @@ curl -fsS -F template=@invoice.odt -F 'data=<invoice.json' \
   http://127.0.0.1:18081/templates/validate
 ```
 
+### Strict mode
+
+Add `strict=1` to validation with data or any template render, including `/`. A server started with `--strict` enforces this for every client. Strict mode checks the inferred schema, then evaluates the template and rejects missing output paths in selected branches. Use `??`, `default` or explicit optional fields for intentional omissions. Conditions can still test for a missing value.
+
+```sh
+curl -fsS 'http://127.0.0.1:18081/templates/validate?template=invoice&strict=1' \
+  -H 'Content-Type: application/json' --data-binary @invoice.json
+```
+
+Strict validation renders in memory and discards the ODT. Registered callbacks run. No PDF worker is used. Validation without data still checks compilation and any supplied schema.
+
 ## POST /render/odt
 
-Fills the template with the data and returns the document as `application/vnd.oasis.opendocument.text`. Missing values render as empty text. Validate first if you need to reject incomplete data.
+Fills the template with the data and returns the document as `application/vnd.oasis.opendocument.text`. By default, missing paths render as empty text. Validate first if you need to reject incomplete data.
 
 ```sh
 curl -fsS 'http://127.0.0.1:18081/render/odt?template=invoice' \
@@ -139,7 +155,7 @@ Works like `/render/odt` and returns `application/pdf`. Returns `503` if the ser
 
 ## POST /convert/pdf
 
-Converts a document to PDF as it is, without reading template tags or data. Use it for ODT files your application has already filled or edited. The file still goes through the [archive limits](#limits).
+Disabled with `--no-convert` (returns `404`). Converts a document to PDF as it is, without reading template tags or data. Use it for ODT files your application has already filled or edited. The file still goes through the [archive limits](#limits).
 
 ```sh
 curl -fsS -F template=@letter.odt http://127.0.0.1:18081/convert/pdf -o letter.pdf
@@ -168,6 +184,7 @@ Errors return JSON with an `error` message, such as `{"error": "template unavail
 | --- | --- |
 | `400` | Malformed request, missing or unknown template, both an upload and a template name, data that isn't a JSON object, or an upload over the size limit |
 | `422` | The template doesn't compile, validation failed, or rendering failed |
+| `504` | ODT rendering exceeded `--render-timeout` |
 | `502` | PDF conversion failed or timed out |
 | `503` | PDF export is disabled, or the server is already handling eight requests |
 

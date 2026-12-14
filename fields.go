@@ -20,7 +20,7 @@ func parseField(arg string) (*field, error) {
 		return nil, fmt.Errorf("field requires a path")
 	}
 	e, err := parse(words[0])
-	if err != nil || e.op != "path" {
+	if err != nil || e.op != "path" || strings.Contains(e.name, "[") {
 		return nil, fmt.Errorf("invalid field path")
 	}
 	f := &field{path: e.name}
@@ -52,6 +52,11 @@ func parseField(arg string) (*field, error) {
 			f.required = &b
 		case "default":
 			e, err := parse(a[2])
+			if err == nil && e.op == "unary" && e.name == "-" && e.args[0].op == "literal" {
+				if n, ok := e.args[0].value.(float64); ok {
+					e = &expr{op: "literal", value: -n}
+				}
+			}
 			if err != nil || e.op != "literal" {
 				return nil, fmt.Errorf("expected literal default")
 			}

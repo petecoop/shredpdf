@@ -93,3 +93,60 @@ func TestLiveHTTP(t *testing.T) {
 		t.Logf("invoice PDF: %v", time.Since(start))
 	}
 }
+
+type unavailable struct{ fake }
+
+func (*unavailable) Ready() bool { return false }
+
+func TestServerControls(t *testing.T) {
+	h := NewHandler(Options{Converter: &unavailable{}, Templates: os.DirFS("../testdata"), NoUploads: true, NoConvert: true, Strict: true})
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"GET", "/health", "", 200}, {"GET", "/ready", "", 503},
+		{"POST", "/convert/pdf?template=basic-template", "", 404},
+		{"POST", "/render/odt?template=basic-template&strict=false", "{}", 422},
+		{"POST", "/render/odt?template=basic-template", `{"test":"OK"}`, 200},
+		{"POST", "/render/odt?template=basic-template&strict=bad", "{}", 400},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body)))
+		if rec.Code != tc.status {
+			t.Error(tc.path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, allow := range []bool{true, false} {
+		var b bytes.Buffer
+		form := multipart.NewWriter(&b)
+		file, _ := form.CreateFormFile("template", "test.odt")
+		doc, err := os.ReadFile("../testdata/basic-template.odt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Write(doc)
+		form.WriteField("data", "{}")
+		form.Close()
+		req := httptest.NewRequest("POST", "/templates/validate?strict=1&vars=%7B%22test%22%3A%22ok%22%7D", &b)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		rec := httptest.NewRecorder()
+		want := 400
+		if allow {
+			want = 200
+			New(nil).ServeHTTP(rec, req)
+		} else {
+			h.ServeHTTP(rec, req)
+		}
+		if rec.Code != want {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	}
+}
+func TestRenderTimeout(t *testing.T) {
+	h := NewHandler(Options{Templates: os.DirFS("../testdata"), RenderTimeout: time.Nanosecond})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/render/odt?template=basic-template", nil))
+	if rec.Code != 504 {
+		t.Fatal(rec.Code)
+	}
+}

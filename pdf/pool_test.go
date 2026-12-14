@@ -28,6 +28,9 @@ func TestLivePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	if !p.Ready() {
+		t.Fatal("warmed pool not ready")
+	}
 	convert := func() {
 		start := time.Now()
 		b, err := doc.PDF(ctx, p)
@@ -46,6 +49,9 @@ func TestLivePool(t *testing.T) {
 	}
 	wg.Wait()
 	p.Close()
+	if p.Ready() {
+		t.Fatal("closed pool ready")
+	}
 	if _, err = p.Convert(ctx, doc); err == nil {
 		t.Fatal("closed pool accepted job")
 	}

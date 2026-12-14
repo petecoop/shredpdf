@@ -166,7 +166,7 @@ function addField(parent, schema, title, value, save, required, path) {
         addField(group, child, child.title || human(key), obj[key], v => {
           if (v === undefined) delete obj[key]; else obj[key] = v;
           save(obj);
-        }, schema.required?.includes(key), path ? path+'.'+key : key);
+        }, schema.required?.includes(key), path ? path + (/^[a-zA-Z_]\w*$/.test(key) ? '.'+key : '['+JSON.stringify(key)+']') : key);
       }
     }
     return;
@@ -394,7 +394,7 @@ async function openFile(file, serverName = null, sample = null) {
 $('validate').onclick = async () => {
   const id = version;
   try {
-    await request('templates/validate',values);
+    await request('templates/validate?strict=1',values);
     if(id!==version)return;
     $('validation').className='';$('validation').textContent='Valid data';
   } catch(e) {if(id===version){$('validation').className='bad';$('validation').textContent=e.message;}}

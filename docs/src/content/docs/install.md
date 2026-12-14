@@ -39,7 +39,7 @@ Each release includes `checksums.txt`. To verify an archive you downloaded, run 
 
 ## go install
 
-With Go 1.25 or newer, install the CLI into `$(go env GOPATH)/bin`.
+With Go 1.26 or newer, install the CLI into `$(go env GOPATH)/bin`.
 
 ```sh
 go install github.com/petecoop/shredpdf/cmd/shredpdf@latest

@@ -10,7 +10,7 @@ Install ShredPDF using one of the following methods:
 
 - [Docker image](docs/src/content/docs/install.md#docker-image), which includes LibreOffice for PDF export
 - [Prebuilt binary](docs/src/content/docs/install.md#prebuilt-binary) for Linux or macOS
-- [go install](docs/src/content/docs/install.md#go-install) with Go 1.25 or newer
+- [go install](docs/src/content/docs/install.md#go-install) with Go 1.26 or newer
 - [Go library](docs/src/content/docs/install.md#go-library) to render from your own application
 
 ## Write your first template
@@ -41,7 +41,11 @@ These commands run on any `.odt` template. Only PDF output needs LibreOffice.
 | `shredpdf render letter.odt --data data.json --output out.odt` | Fills the template and saves an editable ODT |
 | `shredpdf render letter.odt --data data.json --output out.pdf` | Fills the template and exports a PDF |
 | `shredpdf convert out.odt --output out.pdf` | Exports an existing ODT to PDF without template processing |
-| `shredpdf serve --playground` | Opens a browser [playground](docs/src/content/docs/server.md#playground) to edit data and preview the result |
+| `shredpdf serve --playground` | Serves a browser [playground](docs/src/content/docs/server.md#playground) to edit data and preview the result |
+
+For `serve --playground`, open [localhost:8080/playground/](http://127.0.0.1:8080/playground/).
+
+Use `validate letter.odt --data data.json --strict` to check the data and try the selected expressions in memory. Add `--strict` to `render` to reject missing output values before saving. Ordinary rendering leaves missing paths blank.
 
 Pass `--data -` to read JSON from standard input.
 
@@ -59,14 +63,26 @@ PDF output needs LibreOffice Writer, its Java bindings and a JDK 17 or newer. Se
 ## Next steps
 
 - [Values and fields](docs/src/content/docs/values.md) covers expressions and field declarations.
+- [Expression reference](docs/src/content/docs/expressions.md) covers indexing, operators, scope and errors.
 - [Conditions and loops](docs/src/content/docs/control-flow.md) shows how to add optional sections and repeated content.
 - [Tables and pages](docs/src/content/docs/tables.md) covers repeated table rows and pages.
 - [Running the server](docs/src/content/docs/server.md) covers Docker Compose, template folders, fonts and pool options.
 - [HTTP API](docs/src/content/docs/http.md) documents every endpoint.
 
-## Contributing
+## Try the examples
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to build from source, run the tests or work on the documentation site.
+The [examples](examples/) folder contains an invoice with repeating rows and an optional note, an order letter with indexed address data, and a statement with one page per account. Each template has a matching JSON file.
+
+```sh
+shredpdf render examples/invoice.odt --data examples/invoice.json --strict --output invoice.pdf
+shredpdf serve --playground --templates examples --samples examples
+```
+
+## Build and test
+
+With Go 1.26 or newer, run `go build ./cmd/shredpdf` and `go test ./...`. Set `ODT_LIVE=1` to include LibreOffice integration tests. For an embedded documentation build, run `npm --prefix docs ci` and `npm --prefix docs run build` with Node.js 24, then `go build -tags docsembed ./cmd/shredpdf`.
+
+See [Security](SECURITY.md) for private reporting and [Third-party notices](THIRD_PARTY_NOTICES.txt) for bundled components.
 
 ## License
 

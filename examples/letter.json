@@ -1,0 +1,14 @@
+{
+  "customer": {
+    "name": "Alex",
+    "address": [
+      "14 Orchard Road"
+    ],
+    "postal-code": "AB1 2CD"
+  },
+  "order": {
+    "reference": "A-1042",
+    "dispatch": "2027-01-08",
+    "tracking": "PK-042"
+  }
+}

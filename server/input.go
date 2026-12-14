@@ -22,17 +22,31 @@ func (h *handler) readInput(r *http.Request) (requestInput, error) {
 	var in requestInput
 	q := r.URL.Query()
 	name := q.Get("template")
+	if q.Has("vars") {
+		in.data = json.RawMessage(q.Get("vars"))
+		if len(in.data) == 0 {
+			return in, errors.New("empty vars")
+		}
+	}
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	switch {
 	case media == "multipart/form-data":
+		if h.noUploads && name == "" {
+			return in, errors.New("template uploads disabled")
+		}
 		if err := r.ParseMultipartForm(4 << 20); err != nil {
 			return in, err
 		}
 		defer r.MultipartForm.RemoveAll()
-		in.data = json.RawMessage(r.PostForm.Get("data"))
+		if !q.Has("vars") {
+			in.data = json.RawMessage(r.PostForm.Get("data"))
+		}
 		in.schema = json.RawMessage(r.PostForm.Get("schema"))
 		files := r.MultipartForm.File["template"]
 		if len(files) > 0 {
+			if h.noUploads {
+				return in, errors.New("template uploads disabled")
+			}
 			if len(files) != 1 || q.Has("template") {
 				return in, errors.New("specify one template source")
 			}
@@ -44,13 +58,7 @@ func (h *handler) readInput(r *http.Request) (requestInput, error) {
 			in.template, err = readTemplate(f)
 			return in, err
 		}
-	case q.Has("vars"):
-		// Match the original generator's precedence, including on POST.
-		in.data = json.RawMessage(q.Get("vars"))
-		if len(in.data) == 0 {
-			return in, errors.New("empty vars")
-		}
-	case r.Method == http.MethodPost:
+	case !q.Has("vars") && r.Method == http.MethodPost:
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			return in, err

@@ -35,4 +35,4 @@ No recipients
 {% endpage %}
 ```
 
-The renderer inserts a page break between iterations. A long letter can naturally span multiple pages. For an explicit break, place `{% pagebreak %}` in its own paragraph. Both features require an expanded automatic styles section, normally present in documents saved by Writer.
+Put `page` and `endpage` in their own paragraphs. The renderer inserts a page break between iterations. A long letter can naturally span multiple pages. For an explicit break, place `{% pagebreak %}` in its own paragraph. Both features require an expanded automatic styles section, normally present in documents saved by Writer.

@@ -23,3 +23,15 @@ func TestCLI(t *testing.T) {
 		t.Fatal("rendered template", err)
 	}
 }
+
+func TestStrictOptions(t *testing.T) {
+	for _, args := range [][]string{
+		{"serve", "--no-pdf", "--no-uploads"},
+		{"serve", "--no-pdf", "--no-uploads", "--templates", "../../examples", "--playground"},
+		{"render", "../../testdata/basic-template.odt", "--strict", "--output", filepath.Join(t.TempDir(), "out.odt")},
+	} {
+		if err := run(context.Background(), args); err == nil {
+			t.Fatal(args)
+		}
+	}
+}

@@ -9,8 +9,8 @@ tmp_dir = "tmp"
   args_bin = [
     "serve",
     "--addr", "127.0.0.1:8090",
-    "--templates", "/Users/pete/work/flowstar/pdf-generator-shred/templates",
-    "--samples", "/Users/pete/work/flowstar/pdf-generator-shred/samples",
+    "--templates", "./examples",
+    "--samples", "./examples",
     "--playground",
     "--docs-proxy", "http://localhost:4321",
   ]

@@ -35,7 +35,7 @@ docker compose up -d
 curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:18081/health
 ```
 
-The server starts listening once its PDF workers are ready. Then `/health` returns `{"ok":true,"pdf":true}`. To upgrade, run `docker compose pull` and then `docker compose up -d`.
+The server starts listening once its PDF workers are ready. Then `/health` returns `{"ok":true,"pdf":true}`. Check `/ready` to see whether at least one PDF worker has warmed up, including workers handling a request. To upgrade, run `docker compose pull` and then `docker compose up -d`.
 
 The image runs `serve --addr :8080 --templates /templates --docs` by default. A `command` replaces this default, so always include `--addr=:8080`.
 
@@ -47,6 +47,10 @@ The image runs `serve --addr :8080 --templates /templates --docs` by default. A 
 | `--samples` | none | Folder of JSON sample data that the [playground](#sample-data) loads with each template. Needs `--playground` and `--templates`. |
 | `--docs` | off | Serves this documentation at `/docs/`. Available in the Docker image and prebuilt binaries. |
 | `--no-pdf` | off | Disables PDF export and skips starting LibreOffice |
+| `--strict` | off | Require strict rendering and strict validation when data is supplied. Clients cannot turn it off. |
+| `--no-uploads` | off | Only accept named templates. Requires `--templates` and excludes `--playground`. |
+| `--no-convert` | off | Disable `POST /convert/pdf` while keeping template rendering available. |
+| `--render-timeout` | `30s` | Time allowed for ODT rendering, separate from PDF conversion. |
 | `--includes` | none | Folder of `.txt` [shared fragments](/control-flow/#include-shared-wording) |
 | `--log-format` | `text` | Request log format, `text` or `json`, written to stderr |
 
@@ -72,7 +76,7 @@ Clients can also [upload a template](/http/#template-and-data) with each request
 
 ## Playground
 
-The playground is a browser page for trying out templates. It builds a form from a template's fields, checks your data against the template's schema and previews the PDF as you type.
+The playground is a browser page for trying out templates. It builds a form from a template's fields, uses strict validation to check your data and active expressions and previews the PDF as you type.
 
 ![The ShredPDF playground with the invoice example: data fields on the left and the rendered PDF preview on the right](../../assets/playground.png)
 
@@ -103,7 +107,7 @@ Once a template is open:
 3. Leave **Live** on to refresh the preview after each edit, or turn it off and choose **Render**. The footer shows how long rendering and conversion took on the server.
 4. Choose **Save ODT** or **Save PDF** to download the result with your current values.
 
-The preview needs a browser that can show PDFs inline. With `--no-pdf`, inspection, validation and ODT downloads still work. Uploaded templates and data go only to the server you opened, and uploads are never saved to disk.
+The preview uses the bundled PDF.js viewer. With `--no-pdf`, inspection, validation and ODT downloads still work. Uploaded templates and data go only to the server you opened, and the server does not add uploads to the templates folder. Large uploads may use temporary files. PDF workers write input and output files in private working directories and remove them after conversion.
 
 Anyone who can reach the playground can list and download every template in the folder. Enable it for local template work rather than in production.
 
@@ -131,7 +135,7 @@ A worker that fails or times out is replaced in the background. Run `shredpdf se
 
 The server has no authentication. Keep it on a private network or behind a proxy that controls access.
 
-Templates can't run code, and the workers disable macros and document updates. ShredPDF passes through other content in the ODT archive unchanged. That content can include external references, scripts, embedded objects and stale previews. If you accept templates from untrusted users, run the server in a separate low-privilege container with these restrictions:
+Templates can't run code, and the workers disable macros and document updates. ShredPDF passes through other content in the ODT archive unchanged. That content can include external references, scripts, embedded objects and metadata. Rendering removes the `Thumbnails/` previews. Direct conversion leaves the input unchanged. If you accept templates from untrusted users, run the server in a separate low-privilege container with these restrictions:
 
 - No network egress
 - No sensitive mounts

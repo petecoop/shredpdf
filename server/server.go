@@ -2,8 +2,10 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"mime"
@@ -18,24 +20,30 @@ import (
 
 // Options configures one handler. Configure the engine before serving requests.
 type Options struct {
-	Converter  shredpdf.Converter
-	Templates  fs.FS
-	Engine     *shredpdf.Engine
-	Playground bool
+	Converter     shredpdf.Converter
+	Templates     fs.FS
+	Engine        *shredpdf.Engine
+	Playground    bool
+	NoUploads     bool
+	NoConvert     bool
+	Strict        bool
+	RenderTimeout time.Duration
 	// Samples is an optional folder of JSON data for the playground. A file
 	// named like a template, such as invoice.json for invoice.odt, fills the
 	// form when that template is opened from the templates folder.
 	Samples fs.FS
 }
 type handler struct {
-	engine    *shredpdf.Engine
-	templates fs.FS
-	samples   fs.FS
-	converter shredpdf.Converter
-	mu        sync.Mutex
-	cache     map[[32]byte]*shredpdf.Template
-	order     [][32]byte
-	slots     chan struct{}
+	noUploads, strict bool
+	renderTimeout     time.Duration
+	engine            *shredpdf.Engine
+	templates         fs.FS
+	samples           fs.FS
+	converter         shredpdf.Converter
+	mu                sync.Mutex
+	cache             map[[32]byte]*shredpdf.Template
+	order             [][32]byte
+	slots             chan struct{}
 }
 
 // New returns a bounded HTTP handler. A nil converter disables PDF routes.
@@ -54,15 +62,36 @@ func NewHandler(o Options) http.Handler {
 	if o.Engine == nil {
 		o.Engine = shredpdf.New()
 	}
-	h := &handler{engine: o.Engine, templates: o.Templates, samples: o.Samples, converter: o.Converter, cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8)}
+	if o.RenderTimeout <= 0 {
+		o.RenderTimeout = 30 * time.Second
+	}
+	h := &handler{
+		noUploads: o.NoUploads, strict: o.Strict, renderTimeout: o.RenderTimeout,
+		engine: o.Engine, templates: o.Templates, samples: o.Samples, converter: o.Converter,
+		cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8),
+	}
 	mux := http.NewServeMux()
-	if o.Playground {
+	if o.Playground && !o.NoUploads {
 		mountPlayground(mux, h)
 	}
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]bool{"ok": true, "pdf": o.Converter != nil})
 	})
+	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+		ready := true
+		if probe, ok := o.Converter.(interface{ Ready() bool }); ok {
+			ready = probe.Ready()
+		}
+		status := 200
+		if !ready {
+			status = 503
+		}
+		send(w, status, map[string]bool{"ready": ready})
+	})
 	for _, path := range []string{"/templates/inspect", "/templates/validate", "/render/odt", "/render/pdf", "/convert/pdf"} {
+		if o.NoConvert && path == "/convert/pdf" {
+			continue
+		}
 		mux.HandleFunc("POST "+path, h.execute)
 	}
 	for _, method := range []string{"GET", "POST"} {
@@ -86,7 +115,7 @@ func (h *handler) compile(b []byte) (*shredpdf.Template, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) <= 2<<20 {
+	if len(b) <= 2<<20 && t.CacheCost() <= 8<<20 {
 		if len(h.order) >= 8 {
 			delete(h.cache, h.order[0])
 			h.order = h.order[1:]
@@ -99,6 +128,9 @@ func (h *handler) compile(b []byte) (*shredpdf.Template, error) {
 func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 	legacy := r.URL.Path == "/"
 	fail := func(status int, err error) {
+		if errors.Is(err, context.DeadlineExceeded) && status == 422 {
+			status = 504
+		}
 		if legacy && status == 422 {
 			status = 400
 		}
@@ -149,6 +181,23 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	strict := h.strict
+	if r.URL.Query().Has("strict") {
+		requested, parseErr := strconv.ParseBool(r.URL.Query().Get("strict"))
+		if parseErr != nil {
+			fail(400, fmt.Errorf("invalid strict option"))
+			return
+		}
+		strict = strict || requested
+	}
+	render := func() (shredpdf.Document, error) {
+		ctx, cancel := context.WithTimeout(r.Context(), h.renderTimeout)
+		defer cancel()
+		if strict {
+			return t.RenderStrictContext(ctx, data)
+		}
+		return t.RenderContext(ctx, data)
+	}
 	if r.URL.Path == "/templates/validate" {
 		if raw := in.schema; len(raw) > 0 {
 			var schema shredpdf.Schema
@@ -162,7 +211,11 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(in.data) > 0 {
-			err = t.Validate(data)
+			if strict {
+				_, err = render()
+			} else {
+				err = t.Validate(data)
+			}
 		}
 		if err != nil {
 			fail(422, err)
@@ -173,7 +226,7 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	if r.URL.Path != "/convert/pdf" {
-		b, err = t.RenderContext(r.Context(), data)
+		b, err = render()
 		if err != nil {
 			fail(422, err)
 			return

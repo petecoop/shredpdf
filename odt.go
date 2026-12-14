@@ -24,9 +24,11 @@ const MaxInput = 32 << 20
 const maxExpanded = 64 << 20
 
 type Template struct {
-	fields map[string]*field
-	files  []*zip.File
-	parts  map[string]*node
+	manifest []byte
+	cost     int
+	fields   map[string]*field
+	files    []*zip.File
+	parts    map[string]*node
 }
 type Document []byte
 
@@ -69,7 +71,7 @@ func load(data []byte, compile bool, reg registry) (*Template, error) {
 	if len(z.File) > 2048 {
 		return nil, fmt.Errorf("too many entries")
 	}
-	t := &Template{fields: map[string]*field{}, files: z.File, parts: map[string]*node{}}
+	t := &Template{cost: len(data), fields: map[string]*field{}, files: z.File, parts: map[string]*node{}}
 	seen := map[string]bool{}
 	left := int64(maxExpanded)
 	for _, f := range z.File {
@@ -95,6 +97,14 @@ func load(data []byte, compile bool, reg registry) (*Template, error) {
 			return nil, fmt.Errorf("archive expansion limit exceeded")
 		}
 		switch name {
+		case "META-INF/manifest.xml":
+			if compile {
+				t.manifest, err = withoutPreviews(b)
+				if err != nil {
+					return nil, fmt.Errorf("manifest: %w", err)
+				}
+				t.cost += len(t.manifest)
+			}
 		case "mimetype":
 			if string(b) != MimeType {
 				return nil, fmt.Errorf("expected ODT mimetype")
@@ -109,6 +119,10 @@ func load(data []byte, compile bool, reg registry) (*Template, error) {
 			}
 			var visit func(*node) error
 			visit = func(n *node) error {
+				t.cost += 256 + len(n.raw) + len(n.end) + len(n.name)
+				if n.value != nil {
+					t.cost += expressionCost(n.value)
+				}
 				if f := n.field; f != nil {
 					if t.fields[f.path] != nil {
 						return fmt.Errorf("%s: duplicate field %s", n.loc, f.path)
@@ -135,10 +149,38 @@ func load(data []byte, compile bool, reg registry) (*Template, error) {
 	}
 	return t, nil
 }
+
+// CacheCost estimates retained bytes for cache admission, including expanded XML.
+func (t *Template) CacheCost() int { return t.cost }
+
+func expressionCost(e *expr) int {
+	size := 128 + len(e.name) + len(e.path)*24
+	if v, ok := e.value.(string); ok {
+		size += len(v)
+	}
+	for _, child := range e.args {
+		size += expressionCost(child)
+	}
+	return size
+}
+
 func (t *Template) Render(data any) (Document, error) {
 	return t.RenderContext(context.Background(), data)
 }
 func (t *Template) RenderContext(ctx context.Context, data any) (Document, error) {
+	return t.render(ctx, data, false)
+}
+
+// RenderStrict validates input and rejects missing values in selected output expressions.
+func (t *Template) RenderStrict(data any) (Document, error) {
+	return t.RenderStrictContext(context.Background(), data)
+}
+
+// RenderStrictContext is the cancellable form of RenderStrict.
+func (t *Template) RenderStrictContext(ctx context.Context, data any) (Document, error) {
+	return t.render(ctx, data, true)
+}
+func (t *Template) render(ctx context.Context, data any, strict bool) (Document, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -147,6 +189,11 @@ func (t *Template) RenderContext(ctx context.Context, data any) (Document, error
 		return nil, err
 	}
 	m = t.defaults(m)
+	if strict {
+		if err := t.Inspect().Schema.validate(m, "$"); err != nil {
+			return nil, err
+		}
+	}
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	w, err := z.CreateRaw(&zip.FileHeader{Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE([]byte(MimeType)), CompressedSize64: uint64(len(MimeType)), UncompressedSize64: uint64(len(MimeType))})
@@ -156,9 +203,26 @@ func (t *Template) RenderContext(ctx context.Context, data any) (Document, error
 	if _, err = io.WriteString(w, MimeType); err != nil {
 		return nil, err
 	}
-	r := renderer{ctx: ctx, left: maxExpanded, steps: 2000000}
+	r := renderer{strict: strict, ctx: ctx, left: maxExpanded, steps: 2000000}
 	scratch := make([]byte, 32<<10)
 	for _, f := range t.files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if strings.HasPrefix(f.Name, "Thumbnails/") {
+			continue
+		}
+		if f.Name == "META-INF/manifest.xml" {
+			w, err := z.Create(f.Name)
+			if err != nil {
+				return nil, err
+			}
+			r.w = w
+			if err = r.write(string(t.manifest)); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if f.Name == "mimetype" {
 			continue
 		}
@@ -168,7 +232,7 @@ func (t *Template) RenderContext(ctx context.Context, data any) (Document, error
 				return nil, err
 			}
 			r.w = w
-			if err = r.render(root, &scope{data: map[string]any{}, parent: &scope{data: m}}); err != nil {
+			if err = r.render(root, &scope{fields: t.fields, data: map[string]any{}, parent: &scope{data: m}}); err != nil {
 				return nil, err
 			}
 		} else {
@@ -197,6 +261,9 @@ func (t *Template) RenderContext(ctx context.Context, data any) (Document, error
 			}
 		}
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err = z.Close(); err != nil {
 		return nil, err
 	}
@@ -204,6 +271,7 @@ func (t *Template) RenderContext(ctx context.Context, data any) (Document, error
 }
 
 type renderer struct {
+	strict                  bool
 	ctx                     context.Context
 	w                       io.Writer
 	left, steps, iterations int
@@ -233,7 +301,8 @@ func (r *renderer) render(n *node, s *scope) error {
 	}
 	children := n.children
 	if n.value != nil {
-		v, err := n.value.eval(s)
+		required := r.strict && (n.kind == "out" || n.kind == "image" || n.kind == "qr" || n.kind == "barcode")
+		v, err := n.value.evaluate(s, required)
 		if err != nil {
 			return fmt.Errorf("%s: %w", n.loc, err)
 		}
@@ -251,7 +320,7 @@ func (r *renderer) render(n *node, s *scope) error {
 				return fmt.Errorf("too many iterations")
 			}
 			if len(items) == 0 {
-				s = &scope{parent: s, data: map[string]any{}}
+				s = &scope{fields: s.fields, parent: s, data: map[string]any{}}
 				for _, x := range n.other {
 					if err := r.render(x, s); err != nil {
 						return err
@@ -264,7 +333,7 @@ func (r *renderer) render(n *node, s *scope) error {
 						return err
 					}
 				}
-				child := &scope{parent: s, data: map[string]any{n.name: item, "loop": map[string]any{"index": float64(i), "iteration": float64(i + 1), "first": i == 0, "last": i == len(items)-1}}}
+				child := &scope{fields: s.fields, parent: s, data: map[string]any{n.name: item, "loop": map[string]any{"index": float64(i), "iteration": float64(i + 1), "first": i == 0, "last": i == len(items)-1}}}
 				for _, x := range children {
 					if err := r.render(x, child); err != nil {
 						return err
@@ -273,7 +342,7 @@ func (r *renderer) render(n *node, s *scope) error {
 			}
 			return nil
 		case "if":
-			s = &scope{parent: s, data: map[string]any{}}
+			s = &scope{fields: s.fields, parent: s, data: map[string]any{}}
 			if !truth(v) {
 				children = n.other
 			}
