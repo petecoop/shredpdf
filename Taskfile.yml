@@ -1,0 +1,15 @@
+version: '3'
+
+tasks:
+  build:
+    desc: Build the shredpdf binary
+    cmds:
+      - go build -o shredpdf ./cmd/shredpdf
+    sources:
+      - go.mod
+      - go.sum
+      - '**/*.go'
+      - pdf/Worker.java
+      - server/web/**
+    generates:
+      - shredpdf
