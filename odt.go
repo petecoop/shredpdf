@@ -1,0 +1,388 @@
+// Package shredpdf compiles Writer templates into reusable, concurrency-safe render plans.
+package shredpdf
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/xml"
+	"fmt"
+	"hash/crc32"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"io/fs"
+	"os"
+	"strconv"
+	"strings"
+)
+
+const MimeType = "application/vnd.oasis.opendocument.text"
+const MaxInput = 32 << 20
+const maxExpanded = 64 << 20
+
+type Template struct {
+	fields map[string]*field
+	files  []*zip.File
+	parts  map[string]*node
+}
+type Document []byte
+
+func (d Document) Save(path string) error { return os.WriteFile(path, d, 0600) }
+
+type Converter interface {
+	Convert(context.Context, []byte) ([]byte, error)
+}
+
+func (d Document) PDF(ctx context.Context, c Converter) ([]byte, error) { return c.Convert(ctx, d) }
+
+func Open(path string) (*Template, error) { return New().Open(path) }
+func (e *Engine) Open(path string) (*Template, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxInput+1))
+	if err != nil {
+		return nil, err
+	}
+	return e.Compile(b)
+}
+
+// Compile copies the archive so the caller may reuse its input buffer.
+func Compile(data []byte) (*Template, error) { return load(data, true, registry{}) }
+
+// CheckArchive verifies ODT archive limits without interpreting template markers.
+func CheckArchive(data []byte) error { _, err := load(data, false, registry{}); return err }
+
+func load(data []byte, compile bool, reg registry) (*Template, error) {
+	if len(data) > MaxInput {
+		return nil, fmt.Errorf("archive exceeds %d bytes", MaxInput)
+	}
+	z, err := zip.NewReader(bytes.NewReader(bytes.Clone(data)), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	if len(z.File) > 2048 {
+		return nil, fmt.Errorf("too many entries")
+	}
+	t := &Template{fields: map[string]*field{}, files: z.File, parts: map[string]*node{}}
+	seen := map[string]bool{}
+	left := int64(maxExpanded)
+	for _, f := range z.File {
+		name := f.Name
+		if seen[name] || !fs.ValidPath(strings.TrimSuffix(name, "/")) || strings.Contains(name, "\\") || f.Flags&1 != 0 || f.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("invalid entry %.100q", name)
+		}
+		seen[name] = true
+		if f.UncompressedSize64 > uint64(left) {
+			return nil, fmt.Errorf("archive expansion limit exceeded")
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		b, err := io.ReadAll(io.LimitReader(r, left+1))
+		r.Close()
+		if err != nil {
+			return nil, err
+		}
+		left -= int64(len(b))
+		if left < 0 {
+			return nil, fmt.Errorf("archive expansion limit exceeded")
+		}
+		switch name {
+		case "mimetype":
+			if string(b) != MimeType {
+				return nil, fmt.Errorf("expected ODT mimetype")
+			}
+		case "content.xml", "styles.xml":
+			if !compile {
+				continue
+			}
+			root, err := (&compiler{file: name, registry: reg}).compile(b)
+			if err != nil {
+				return nil, err
+			}
+			var visit func(*node) error
+			visit = func(n *node) error {
+				if f := n.field; f != nil {
+					if t.fields[f.path] != nil {
+						return fmt.Errorf("%s: duplicate field %s", n.loc, f.path)
+					}
+					t.fields[f.path] = f
+				}
+				for _, children := range [][]*node{n.children, n.other} {
+					for _, child := range children {
+						if err := visit(child); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}
+			if err := visit(root); err != nil {
+				return nil, err
+			}
+			t.parts[name] = root
+		}
+	}
+	if !seen["content.xml"] || !seen["mimetype"] {
+		return nil, fmt.Errorf("missing content.xml or mimetype")
+	}
+	return t, nil
+}
+func (t *Template) Render(data any) (Document, error) {
+	return t.RenderContext(context.Background(), data)
+}
+func (t *Template) RenderContext(ctx context.Context, data any) (Document, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m, err := normalize(data)
+	if err != nil {
+		return nil, err
+	}
+	m = t.defaults(m)
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	w, err := z.CreateRaw(&zip.FileHeader{Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE([]byte(MimeType)), CompressedSize64: uint64(len(MimeType)), UncompressedSize64: uint64(len(MimeType))})
+	if err != nil {
+		return nil, err
+	}
+	if _, err = io.WriteString(w, MimeType); err != nil {
+		return nil, err
+	}
+	r := renderer{ctx: ctx, left: maxExpanded, steps: 2000000}
+	scratch := make([]byte, 32<<10)
+	for _, f := range t.files {
+		if f.Name == "mimetype" {
+			continue
+		}
+		if root := t.parts[f.Name]; root != nil {
+			w, err := z.Create(f.Name)
+			if err != nil {
+				return nil, err
+			}
+			r.w = w
+			if err = r.render(root, &scope{data: map[string]any{}, parent: &scope{data: m}}); err != nil {
+				return nil, err
+			}
+		} else {
+			r.left -= int(f.UncompressedSize64)
+			if r.left < 0 {
+				return nil, fmt.Errorf("output too large")
+			}
+			// Preserve compressed assets without allocating a new copy buffer per entry.
+			if f.FileInfo().IsDir() {
+				if _, err = z.Create(f.Name); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			raw, err := f.OpenRaw()
+			if err != nil {
+				return nil, err
+			}
+			header := f.FileHeader
+			dest, err := z.CreateRaw(&header)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = io.CopyBuffer(dest, raw, scratch); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err = z.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+type renderer struct {
+	ctx                     context.Context
+	w                       io.Writer
+	left, steps, iterations int
+}
+
+func (r *renderer) write(s string) error {
+	if s == "" {
+		return nil
+	}
+	r.left -= len(s)
+	if r.left < 0 {
+		return fmt.Errorf("output too large")
+	}
+	_, err := io.WriteString(r.w, s)
+	return err
+}
+func (r *renderer) render(n *node, s *scope) error {
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	r.steps--
+	if r.steps < 0 {
+		return fmt.Errorf("render limit exceeded")
+	}
+	if err := r.write(n.raw); err != nil {
+		return err
+	}
+	children := n.children
+	if n.value != nil {
+		v, err := n.value.eval(s)
+		if err != nil {
+			return fmt.Errorf("%s: %w", n.loc, err)
+		}
+		switch n.kind {
+		case "set":
+			s.data[n.name] = v
+			return nil
+		case "for", "page", "rows":
+			items, ok := v.([]any)
+			if !ok && v != nil {
+				return fmt.Errorf("%s: expected array", n.loc)
+			}
+			r.iterations += len(items)
+			if r.iterations > 100000 {
+				return fmt.Errorf("too many iterations")
+			}
+			if len(items) == 0 {
+				s = &scope{parent: s, data: map[string]any{}}
+				for _, x := range n.other {
+					if err := r.render(x, s); err != nil {
+						return err
+					}
+				}
+			}
+			for i, item := range items {
+				if i > 0 && n.kind == "page" {
+					if err := r.write(pageBreakXML); err != nil {
+						return err
+					}
+				}
+				child := &scope{parent: s, data: map[string]any{n.name: item, "loop": map[string]any{"index": float64(i), "iteration": float64(i + 1), "first": i == 0, "last": i == len(items)-1}}}
+				for _, x := range children {
+					if err := r.render(x, child); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		case "if":
+			s = &scope{parent: s, data: map[string]any{}}
+			if !truth(v) {
+				children = n.other
+			}
+		case "out", "image", "qr", "barcode":
+			str, err := scalar(v)
+			if err != nil {
+				return fmt.Errorf("%s: %w", n.loc, err)
+			}
+			if n.kind == "barcode" || n.kind == "qr" {
+				if str == "" {
+					return nil
+				}
+				png, err := codePNG(n.kind, str)
+				if err != nil {
+					return fmt.Errorf("%s: %w", n.loc, err)
+				}
+				return r.image(n, png)
+			}
+			if n.kind == "image" {
+				return r.image(n, str)
+			}
+			return r.text(str)
+		}
+	}
+	for _, x := range children {
+		if err := r.render(x, s); err != nil {
+			return err
+		}
+	}
+	return r.write(n.end)
+}
+
+func (r *renderer) text(s string) error {
+	if len(s) > r.left {
+		return fmt.Errorf("output too large")
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	for len(s) > 0 {
+		i := strings.IndexAny(s, "\n\r\t ")
+		if i < 0 {
+			i = len(s)
+		}
+		if i > 0 {
+			var b strings.Builder
+			xml.EscapeText(&b, []byte(s[:i]))
+			if err := r.write(b.String()); err != nil {
+				return err
+			}
+			s = s[i:]
+			continue
+		}
+		tag := "line-break"
+		attr := ""
+		switch s[0] {
+		case '\t':
+			tag = "tab"
+		case ' ':
+			count := len(s) - len(strings.TrimLeft(s, " "))
+			if count == 1 {
+				if err := r.write(" "); err != nil {
+					return err
+				}
+				s = s[1:]
+				continue
+			}
+			tag = "s"
+			attr = fmt.Sprintf(` text:c="%d"`, count)
+			s = s[count-1:]
+		}
+		if err := r.write(`<text:` + tag + ` xmlns:text="` + textNS + `"` + attr + `/>`); err != nil {
+			return err
+		}
+		s = s[1:]
+	}
+	return nil
+}
+func (r *renderer) image(n *node, s string) error {
+	if s == "" {
+		return nil
+	}
+	if strings.HasPrefix(s, "data:") {
+		_, s, _ = strings.Cut(s, ",")
+	}
+	if len(s) > 12<<20 {
+		return fmt.Errorf("image too large")
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || !(bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) || bytes.HasPrefix(b, []byte{255, 216, 255})) {
+		return fmt.Errorf("%s: expected base64 PNG or JPEG", n.loc)
+	}
+	width, height := n.width, n.height
+	if width == "" && height == "" {
+		width = "4cm"
+	}
+	if width == "" || height == "" {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return fmt.Errorf("%s: invalid image dimensions", n.loc)
+		}
+		scale := func(size string, num, den int) string {
+			unit := size[len(size)-2:]
+			v, _ := strconv.ParseFloat(size[:len(size)-2], 64)
+			return fmt.Sprintf("%.4f%s", v*float64(num)/float64(den), unit)
+		}
+		if width == "" {
+			width = scale(height, cfg.Width, cfg.Height)
+		} else {
+			height = scale(width, cfg.Height, cfg.Width)
+		}
+	}
+	return r.write(`<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="` + textNS + `" text:anchor-type="as-char" svg:width="` + width + `" svg:height="` + height + `"><draw:image><office:binary-data>` + s + `</office:binary-data></draw:image></draw:frame>`)
+}

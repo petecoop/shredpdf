@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playground · ShredPDF</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="30" height="34" viewBox="0 0 30 34" fill="none" aria-hidden="true"><path fill="#176354" d="M2 0h17l9 9v25H2z"/><path fill="#96d7b2" d="M19 0v9h9z"/><path stroke="white" stroke-width="2" d="M8 16h14M8 21h14M8 26h8"/></svg>ShredPDF <span>Playground</span></div>
+  <div class="actions"><button id="example">Load example</button><label class="button primary" for="pick">Open template</label><input id="pick" type="file" accept=".odt" class="hidden-input"></div>
+</header>
+<main>
+ <section class="editor">
+  <div id="drop">
+   <div class="file-icon">ODT</div>
+   <div><strong id="name">Choose a template</strong><small id="fileinfo">Drop a Writer document here</small></div>
+   <a id="original" hidden>Source</a>
+  </div>
+  <nav aria-label="Editor"><button data-view="fields" aria-pressed="true">Fields</button><button data-view="json">JSON</button><button data-view="schema">Schema</button><button data-view="ast">AST</button></nav>
+  <div id="editor">
+   <form id="fields" autocomplete="off"></form>
+   <textarea id="json" aria-label="JSON data" spellcheck="false" hidden></textarea>
+   <pre id="metadata" hidden></pre>
+  </div>
+  <div id="warning" hidden></div>
+  <footer><button id="validate" disabled>Validate data</button><span id="validation" role="status"></span></footer>
+ </section>
+ <section class="viewer">
+  <div class="toolbar"><strong>Preview</strong><label class="live"><input type="checkbox" id="live" checked>Live</label><button id="refresh" disabled>Render</button><button id="odt" disabled>Save ODT</button><button class="primary" id="pdf" disabled>Save PDF</button></div>
+  <div class="canvas"><div id="message">Loading example…</div><iframe title="PDF preview" id="preview" hidden></iframe></div>
+  <footer><span id="status" role="status">Connecting</span><span id="timing"></span></footer>
+ </section>
+</main>
+<div id="overlay" hidden>Drop an ODT template to open it</div>
+</body>
+</html>

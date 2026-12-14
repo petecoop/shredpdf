@@ -1,0 +1,84 @@
+---
+title: Go library
+description: Compile once, inspect inputs, render ODT files and export PDFs.
+---
+
+## Use a local checkout
+
+The module path is `github.com/petecoop/shredpdf`. From an adjacent application with its own go.mod, point Go at this checkout.
+
+```sh
+go mod edit -replace github.com/petecoop/shredpdf=../shredpdf
+go get github.com/petecoop/shredpdf
+```
+
+## Compile and render
+
+```go
+package documents
+
+import (
+    "context"
+    "github.com/petecoop/shredpdf"
+)
+
+func Letter(ctx context.Context, data any) (shredpdf.Document, error) {
+    t, err := shredpdf.Open("letter.odt")
+    if err != nil {
+        return nil, err
+    }
+    if err := t.Validate(data); err != nil {
+        return nil, err
+    }
+    return t.RenderContext(ctx, data)
+}
+```
+
+Use `shredpdf.Compile(upload)` for a byte slice. Reuse the returned template across requests and goroutines. Compilation takes a copy of the archive. A document is a byte slice with a `Save(path)` method. The MIME type is `shredpdf.MimeType`.
+
+Templates accept JSON-compatible maps and structs. Use JSON tags to match field names. Input numbers become float64. `Render(data)` uses a background context. Rendering does not implicitly validate missing fields.
+
+## Inspect the template
+
+| Method | Purpose |
+| --- | --- |
+| `t.Inspect()` | Return variables, locations, warnings and an inferred schema |
+| `t.AST()` | Return operations grouped by document part, without asset data or callbacks |
+| `t.Validate(data)` | Check required fields and supported types after defaults |
+| `t.ValidateSchema(schema)` | Check references against an available `*shredpdf.Schema` |
+
+The schema supports object properties, arrays, required names and basic types. A variable such as `line.price` inside a loop over `invoice.items` appears as `invoice.items[].price`. Declare [fields](/values/#declare-a-field) explicitly when an expression gives too little information to infer a type.
+
+## PDF export
+
+Create the pool when the application starts. Close it on shutdown. Pass it to the document's PDF method for each request.
+
+```go
+import "github.com/petecoop/shredpdf/pdf"
+
+// Inside a function that returns ([]byte, error)
+pool, err := pdf.NewPool(ctx, pdf.Config{Workers: 2})
+if err != nil {
+    return nil, err
+}
+defer pool.Close()
+return doc.PDF(ctx, pool)
+```
+
+The pool uses a separate LibreOffice profile and Java UNO bridge per worker. Defaults are one worker, a 30 second timeout including queueing, and recycling after 100 jobs. Set Workers, Timeout and RestartAfter in pdf.Config. Use pool.Convert directly for an existing ODT. An application can also supply its own shredpdf.Converter with a `Convert(context.Context, []byte) ([]byte, error)` method.
+
+## Embed the HTTP service
+
+```go
+import "github.com/petecoop/shredpdf/server"
+
+handler := server.NewHandler(server.Options{
+    Engine: engine,
+    Converter: pool,
+    Templates: root.FS(),
+    Playground: true,
+})
+mux.Handle("/docs/", http.StripPrefix("/docs", handler))
+```
+
+Create the root with `os.OpenRoot` and keep it open for the handler lifetime. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.

@@ -1,0 +1,13 @@
+services:
+  shredpdf:
+    build: .
+    ports:
+      - "127.0.0.1:${ODT_PORT:-18081}:8080"
+    volumes:
+      - type: bind
+        source: ${TEMPLATE_DIR:-./examples}
+        target: /templates
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped

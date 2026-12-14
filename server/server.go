@@ -1,0 +1,205 @@
+// Package server exposes the template library through a mountable HTTP handler.
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/petecoop/shredpdf"
+)
+
+// Options configures one handler. Configure the engine before serving requests.
+type Options struct {
+	Converter  shredpdf.Converter
+	Templates  fs.FS
+	Engine     *shredpdf.Engine
+	Playground bool
+}
+type handler struct {
+	engine    *shredpdf.Engine
+	templates fs.FS
+	converter shredpdf.Converter
+	mu        sync.Mutex
+	cache     map[[32]byte]*shredpdf.Template
+	order     [][32]byte
+	slots     chan struct{}
+}
+
+// New returns a bounded HTTP handler. A nil converter disables PDF routes.
+func New(c shredpdf.Converter) http.Handler {
+	return WithTemplates(c, nil)
+}
+
+// WithTemplates serves multipart uploads and named documents from a caller-owned FS.
+// Use os.Root.FS for directories containing untrusted symlinks.
+func WithTemplates(c shredpdf.Converter, templates fs.FS) http.Handler {
+	return NewHandler(Options{Templates: templates, Converter: c})
+}
+
+// NewHandler mounts the document API and optionally the embedded playground.
+func NewHandler(o Options) http.Handler {
+	if o.Engine == nil {
+		o.Engine = shredpdf.New()
+	}
+	h := &handler{engine: o.Engine, templates: o.Templates, converter: o.Converter, cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8)}
+	mux := http.NewServeMux()
+	if o.Playground {
+		mountPlayground(mux)
+	}
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		send(w, 200, map[string]bool{"ok": true, "pdf": o.Converter != nil})
+	})
+	for _, path := range []string{"/templates/inspect", "/templates/validate", "/render/odt", "/render/pdf", "/convert/pdf"} {
+		mux.HandleFunc("POST "+path, h.execute)
+	}
+	for _, method := range []string{"GET", "POST"} {
+		mux.HandleFunc(method+" /{$}", h.execute)
+		mux.HandleFunc(method+" /index.php", h.execute)
+	}
+	return mux
+}
+func send(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+func (h *handler) compile(b []byte) (*shredpdf.Template, error) {
+	key := sha256.Sum256(b)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if t := h.cache[key]; t != nil {
+		return t, nil
+	}
+	t, err := h.engine.Compile(b)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) <= 2<<20 {
+		if len(h.order) >= 8 {
+			delete(h.cache, h.order[0])
+			h.order = h.order[1:]
+		}
+		h.cache[key] = t
+		h.order = append(h.order, key)
+	}
+	return t, nil
+}
+func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
+	legacy := r.URL.Path == "/" || r.URL.Path == "/index.php"
+	fail := func(status int, err error) {
+		if legacy && status == 422 {
+			status = 400
+		}
+		send(w, status, map[string]string{"error": err.Error()})
+	}
+	select {
+	case h.slots <- struct{}{}:
+		defer func() { <-h.slots }()
+	default:
+		fail(503, fmt.Errorf("server busy"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, shredpdf.MaxInput+(10<<20))
+	in, err := h.readInput(r)
+	if err != nil {
+		fail(400, err)
+		return
+	}
+	b := in.template
+	var t *shredpdf.Template
+	if r.URL.Path == "/convert/pdf" {
+		err = shredpdf.CheckArchive(b)
+	} else {
+		t, err = h.compile(b)
+	}
+	if err != nil {
+		fail(422, err)
+		return
+	}
+	if r.URL.Path == "/templates/inspect" {
+		if r.URL.Query().Get("ast") == "1" {
+			send(w, 200, struct {
+				shredpdf.Inspection
+				AST map[string][]shredpdf.Node `json:"ast"`
+			}{t.Inspect(), t.AST()})
+		} else {
+			send(w, 200, t.Inspect())
+		}
+		return
+	}
+	var data map[string]any
+	if raw := in.data; len(raw) > 0 {
+		if err = json.Unmarshal(raw, &data); err != nil || data == nil {
+			if err == nil {
+				err = fmt.Errorf("data must be a JSON object")
+			}
+			fail(400, err)
+			return
+		}
+	}
+	if r.URL.Path == "/templates/validate" {
+		if raw := in.schema; len(raw) > 0 {
+			var schema shredpdf.Schema
+			if err = json.Unmarshal(raw, &schema); err != nil {
+				fail(400, err)
+				return
+			}
+			if err = t.ValidateSchema(&schema); err != nil {
+				fail(422, err)
+				return
+			}
+		}
+		if len(in.data) > 0 {
+			err = t.Validate(data)
+		}
+		if err != nil {
+			fail(422, err)
+			return
+		}
+		send(w, 200, map[string]bool{"valid": true})
+		return
+	}
+	started := time.Now()
+	if r.URL.Path != "/convert/pdf" {
+		b, err = t.RenderContext(r.Context(), data)
+		if err != nil {
+			fail(422, err)
+			return
+		}
+	}
+	w.Header().Set("Server-Timing", fmt.Sprintf("odt;dur=%.2f", float64(time.Since(started))/1e6))
+	contentType := shredpdf.MimeType
+	if r.URL.Path != "/render/odt" {
+		if h.converter == nil {
+			fail(503, fmt.Errorf("PDF conversion disabled"))
+			return
+		}
+		started = time.Now()
+		b, err = h.converter.Convert(r.Context(), b)
+		if err != nil {
+			fail(502, err)
+			return
+		}
+		w.Header().Add("Server-Timing", fmt.Sprintf("pdf;dur=%.2f", float64(time.Since(started))/1e6))
+		contentType = "application/pdf"
+	}
+	if legacy {
+		name := strings.TrimSuffix(r.URL.Query().Get("template"), ".odt")
+		if name == "" {
+			name = "document"
+		}
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name + ".pdf"}))
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}

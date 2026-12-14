@@ -1,0 +1,10 @@
+{
+  "customer": {"name": "Alex & Co"},
+  "invoice": {
+    "date": "2026-12-13",
+    "items": [
+      {"name": "Design", "quantity": 3, "price": 90},
+      {"name": "Printing", "quantity": 2, "price": 15.5}
+    ]
+  }
+}

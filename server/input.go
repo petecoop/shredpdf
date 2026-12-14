@@ -1,0 +1,95 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"strings"
+
+	"github.com/petecoop/shredpdf"
+)
+
+type requestInput struct {
+	template     []byte
+	data, schema json.RawMessage
+}
+
+func (h *handler) readInput(r *http.Request) (requestInput, error) {
+	var in requestInput
+	q := r.URL.Query()
+	name := q.Get("template")
+	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	switch {
+	case media == "multipart/form-data":
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			return in, err
+		}
+		defer r.MultipartForm.RemoveAll()
+		in.data = json.RawMessage(r.PostForm.Get("data"))
+		in.schema = json.RawMessage(r.PostForm.Get("schema"))
+		files := r.MultipartForm.File["template"]
+		if len(files) > 0 {
+			if len(files) != 1 || q.Has("template") {
+				return in, errors.New("specify one template source")
+			}
+			f, err := files[0].Open()
+			if err != nil {
+				return in, err
+			}
+			defer f.Close()
+			in.template, err = readTemplate(f)
+			return in, err
+		}
+	case q.Has("vars"):
+		// Match the original generator's precedence, including on POST.
+		in.data = json.RawMessage(q.Get("vars"))
+		if len(in.data) == 0 {
+			return in, errors.New("empty vars")
+		}
+	case r.Method == http.MethodPost:
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return in, err
+		}
+		in.data = body
+	}
+	if name == "" {
+		return in, errors.New("no template specified")
+	}
+	if h.templates == nil {
+		return in, errors.New("disk templates disabled")
+	}
+	// Accept a single filename only. The CLI supplies a rooted filesystem to
+	// additionally prevent a symlink inside the directory from escaping.
+	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "/\\:\x00") || strings.HasPrefix(name, ".") {
+		return in, errors.New("invalid template name")
+	}
+	if !strings.HasSuffix(name, ".odt") {
+		name += ".odt"
+	}
+	f, err := h.templates.Open(name)
+	if err != nil {
+		return in, errors.New("template unavailable")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return in, errors.New("template unavailable")
+	}
+	in.template, err = readTemplate(f)
+	return in, err
+}
+func readTemplate(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, shredpdf.MaxInput+1))
+	if err != nil {
+		return nil, errors.New("could not read template")
+	}
+	if len(b) > shredpdf.MaxInput {
+		return nil, fmt.Errorf("template exceeds %d bytes", shredpdf.MaxInput)
+	}
+	return b, nil
+}
