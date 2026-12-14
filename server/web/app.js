@@ -251,5 +251,6 @@ for (const ext of ['odt','pdf']) $(ext).onclick=()=>download(ext);
 window.ondragover=e=>{e.preventDefault();$('overlay').hidden=false;};
 window.ondragleave=e=>{if (!e.relatedTarget)$('overlay').hidden=true;};
 window.ondrop=e=>{e.preventDefault();$('overlay').hidden=true;if(e.dataTransfer.files[0])openFile(e.dataTransfer.files[0]);};
+fetch('../docs/',{method:'HEAD'}).then(r=>{$('docs').hidden=!r.ok;}).catch(()=>{});
 fetch('../health').then(r=>r.json()).then(info=>{pdfEnabled=info.pdf;if (!loadID)openFile();})
 .catch(()=>{status('Service unavailable',true);clearPreview('Could not reach the local API.',true);});

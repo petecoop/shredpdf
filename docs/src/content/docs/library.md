@@ -3,13 +3,12 @@ title: Go library
 description: Compile once, inspect inputs, render ODT files and export PDFs.
 ---
 
-## Use a local checkout
+## Add the module
 
-The module path is `github.com/petecoop/shredpdf`. From an adjacent application with its own go.mod, point Go at this checkout.
+Add `github.com/petecoop/shredpdf` to your application with Go 1.25 or newer. PDF export also needs [LibreOffice and Java](/install/#pdf-export-outside-docker) on the machine that runs it.
 
 ```sh
-go mod edit -replace github.com/petecoop/shredpdf=../shredpdf
-go get github.com/petecoop/shredpdf
+go get github.com/petecoop/shredpdf@latest
 ```
 
 ## Compile and render
@@ -67,6 +66,10 @@ return doc.PDF(ctx, pool)
 
 The pool uses a separate LibreOffice profile and Java UNO bridge per worker. Defaults are one worker, a 30 second timeout including queueing, and recycling after 100 jobs. Set Workers, Timeout and RestartAfter in pdf.Config. Use pool.Convert directly for an existing ODT. An application can also supply its own shredpdf.Converter with a `Convert(context.Context, []byte) ([]byte, error)` method.
 
+Each worker has a private temporary directory, its own LibreOffice profile and a randomly named local UNO pipe. Startup loads Writer and the PDF filter, so keep one pool alive for low latency. A one-shot CLI export pays this cost every time. Workers process one job at a time. A failed or expired job retires its worker, and a replacement starts in the background. A saturated pool can still queue while workers recycle.
+
+Before converting documents from untrusted sources with `pool.Convert`, check them with `shredpdf.CheckArchive(bytes)`.
+
 ## Embed the HTTP service
 
 ```go
@@ -81,4 +84,4 @@ handler := server.NewHandler(server.Options{
 mux.Handle("/docs/", http.StripPrefix("/docs", handler))
 ```
 
-Create the root with `os.OpenRoot` and keep it open for the handler lifetime. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.
+Create the root with `os.OpenRoot` and keep it open for the handler lifetime. An `embed.FS` or another trusted `fs.FS` also works. `server.WithTemplates(pool, fsys)` is a shorthand for a handler with named templates, and `server.New(nil)` creates one with PDF disabled. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. The handler caches up to eight compiled templates of 2 MiB or less, keyed by the archive's SHA-256. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.

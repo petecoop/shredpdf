@@ -13,3 +13,40 @@ tasks:
       - server/web/**
     generates:
       - shredpdf
+
+  docs:
+    desc: Build the documentation site into docs/dist
+    dir: docs
+    cmds:
+      - npm ci
+      - npm run build
+    sources:
+      - package.json
+      - package-lock.json
+      - astro.config.mjs
+      - src/**/*
+      - public/**/*
+    generates:
+      - dist/index.html
+
+  dev:
+    desc: Run the server on :8090 with live reload, plus the docs dev server proxied at /docs/
+    deps: [dev:server, dev:docs]
+
+  dev:server:
+    internal: true
+    cmds:
+      - go run github.com/air-verse/air@v1.67.4
+
+  dev:docs:
+    internal: true
+    dir: docs
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run dev -- --port 4321 --strictPort
+
+  build:release:
+    desc: Build the shredpdf binary with the documentation embedded, as releases are
+    deps: [docs]
+    cmds:
+      - go build -tags docsembed -o shredpdf ./cmd/shredpdf

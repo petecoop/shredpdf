@@ -2,3 +2,5 @@
 /*.pdf
 /*.odt
 .DS_Store
+/dist
+/tmp

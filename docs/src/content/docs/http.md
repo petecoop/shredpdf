@@ -1,61 +1,183 @@
 ---
 title: HTTP API
-description: Inspect, validate and render uploads or documents from a mounted directory.
+description: Reference for every ShredPDF HTTP endpoint, with request formats, responses and errors.
 ---
 
-Start the service from the project root.
+The HTTP API inspects, validates and renders templates. To start a server, see [Running the server](/server/). The examples use `http://127.0.0.1:18081` and a template called `invoice.odt` in the templates folder.
 
-```sh
-./shredpdf serve --templates examples --workers 2 --playground
-```
-
-The default address is 127.0.0.1:8080. Remove `--templates examples` for uploads only. Omit `--playground` to disable the web editor.
-
-The server logs its address on startup and one line per request, with method, path, status, response size and duration, to stderr. Add `--log-format json` to write each record as a JSON object instead.
-
-For container setup, see [Docker and template folders](/docker/). The Docker examples use host port 18081.
-
-## Choose a template source
-
-**Upload a file** with multipart form data. Use a file field called template and a JSON string field called data. The server reads the file for this request and does not write it to the template directory.
-
-```sh
-curl -fsS -F template=@examples/invoice.odt -F 'data=<examples/invoice.json' \
-  http://127.0.0.1:8080/render/pdf -o invoice.pdf
-```
-
-**Use a named file** with the template query parameter. Send a JSON object as the body. Both invoice and invoice.odt select invoice.odt. Only filenames directly inside the configured root are accepted.
-
-```sh
-curl -fsS -H 'Content-Type: application/json' --data-binary @examples/invoice.json \
-  'http://127.0.0.1:8080/render/odt?template=invoice' -o invoice-copy.odt
-```
-
-## Routes
-
-| Method and path | Result |
+| Endpoint | Returns |
 | --- | --- |
-| GET /health | JSON with ok and pdf flags |
-| POST /templates/inspect | JSON with variables, schema and optional warnings |
-| POST /templates/validate | JSON with valid set to true on success |
-| POST /render/odt | Rendered Writer document |
-| POST /render/pdf | Rendered PDF |
-| POST /convert/pdf | Convert an existing ODT directly, leaving template syntax intact |
-| GET or POST / | Inline PDF for a named template |
+| [`GET /health`](#get-health) | Server status |
+| [`POST /templates/inspect`](#post-templatesinspect) | A template's variables and the JSON Schema of its input |
+| [`POST /templates/validate`](#post-templatesvalidate) | Whether a template compiles and the data matches it |
+| [`POST /render/odt`](#post-renderodt) | The filled template as an ODT |
+| [`POST /render/pdf`](#post-renderpdf) | The filled template as a PDF |
+| [`POST /convert/pdf`](#post-convertpdf) | A document converted to PDF without filling it |
+| [`GET` or `POST /`](#get-or-post-) | The filled template as an inline PDF |
 
-Add `?ast=1` to inspection for a parsed tree alongside the schema. Supply a multipart schema string to validation to compare the document with an application's available fields. Omit data for a compile-only check.
+## Template and data
+
+Every endpoint except `/health` needs a template. Send either a named template from the server's templates folder or an uploaded file.
+
+### Named template
+
+Pass the file name in the `template` query parameter, with or without `.odt`. Send the data as a JSON object in the request body.
 
 ```sh
-curl -fsS -F template=@examples/invoice.odt \
-  'http://127.0.0.1:8080/templates/inspect?ast=1'
-curl -fsS -F template=@examples/invoice.odt -F 'data=<examples/invoice.json' \
-  http://127.0.0.1:8080/templates/validate
+curl -fsS 'http://127.0.0.1:18081/render/pdf?template=invoice' \
+  -H 'Content-Type: application/json' \
+  --data-binary @invoice.json -o invoice.pdf
 ```
 
-The root routes also accept a URL-encoded vars JSON parameter. It takes precedence over the raw POST body. Prefer a POST body for private data because URLs can appear in logs.
+Data can also come from these sources:
 
-## Errors and limits
+- **`vars` query parameter:** a URL-encoded JSON object. It takes precedence over the body and is the only way to send data with `GET /`. URLs often appear in logs, so prefer the body for private data.
+- **Multipart `data` field:** used when the request is `multipart/form-data` without a file.
 
-Errors from the document handlers use a JSON error string. A malformed request or unavailable template returns 400. Invalid templates, validation errors and render failures return 422 on the explicit routes and 400 on the root aliases. Conversion failures return 502. Disabled PDF conversion or a busy service returns 503. The maximum ODT upload is 32 MiB and the expanded archive limit is 64 MiB.
+### Uploaded template
 
-The service has no built-in authentication. Restrict access and isolate LibreOffice from private files and networks before processing untrusted documents. ODT rendering preserves archive assets and does not sanitise them.
+Send `multipart/form-data` with the following fields and leave out the `template` query parameter.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `template` | File | The `.odt` template |
+| `data` | String | JSON object to fill the template with. Optional. |
+| `schema` | String | JSON Schema of the data your application provides. Only used by `/templates/validate`. |
+
+```sh
+curl -fsS -F template=@invoice.odt -F 'data=<invoice.json' \
+  http://127.0.0.1:18081/render/pdf -o invoice.pdf
+```
+
+Uploads are compiled for the request and never saved. The server caches recently compiled templates, so uploading the same file again skips compilation.
+
+## GET /health
+
+Returns `200` with whether PDF export is available. `pdf` is `false` when the server runs with `--no-pdf`.
+
+```json
+{ "ok": true, "pdf": true }
+```
+
+## POST /templates/inspect
+
+Lists the variables a template reads and builds a JSON Schema for its input. Any data you send is ignored.
+
+```sh
+curl -fsS -X POST 'http://127.0.0.1:18081/templates/inspect?template=invoice'
+```
+
+```json
+{
+  "variables": [
+    {
+      "label": "Customer name",
+      "path": "customer.name",
+      "type": "string",
+      "required": true,
+      "locations": ["content.xml paragraph 1 (table 0, row 0, cell 0)"]
+    },
+    {
+      "path": "invoice.items[].price",
+      "type": "number",
+      "required": true,
+      "locations": ["content.xml paragraph 13 (table 1, row 2, cell 3)"]
+    }
+  ],
+  "schema": {
+    "type": "object",
+    "properties": {
+      "customer": {
+        "type": "object",
+        "properties": { "name": { "title": "Customer name", "type": "string" } },
+        "required": ["name"]
+      }
+    },
+    "required": ["customer"]
+  }
+}
+```
+
+| Property | Description |
+| --- | --- |
+| `variables[].path` | Dotted path into the data. `[]` marks the items of an array. |
+| `variables[].type` | `string`, `number`, `boolean`, `date`, `image`, `array`, `object` or `unknown`. It comes from a [field declaration](/values/#declare-a-field) or from how the template uses the value. |
+| `variables[].required` | `false` when the value only appears in a condition branch or has a default |
+| `variables[].label` | The label from the field declaration, if any |
+| `variables[].locations` | Where the value appears, by XML part and paragraph |
+| `schema` | JSON Schema for the data. Unknown types have no type constraint. |
+| `warnings` | Only present when there are issues, such as a value used as two different types or a computed collection whose fields can't be inferred |
+
+Add `?ast=1` to also return the parsed template as `ast`. It's keyed by XML part, such as `content.xml` and `styles.xml`. Each node has a `kind` and, depending on the kind, a `name`, `location`, `value`, `expression`, `children` and `otherwise` (the else branch).
+
+## POST /templates/validate
+
+Checks that a template compiles. It also checks data or a schema against the template if you send them. Returns `200` with `{"valid": true}` on success, or `422` with the first problem found.
+
+- **With no data or schema:** only checks that the template compiles.
+- **With data:** checks the data against the template's inferred schema, for example `{"error": "$.customer is required"}`.
+- **With a `schema` field:** checks that every value the template reads exists in your application's schema with a compatible type. Use it to catch a template that refers to a field your application doesn't provide. Send it as a multipart field.
+
+```sh
+curl -fsS -F template=@invoice.odt -F 'data=<invoice.json' \
+  http://127.0.0.1:18081/templates/validate
+```
+
+## POST /render/odt
+
+Fills the template with the data and returns the document as `application/vnd.oasis.opendocument.text`. Missing values render as empty text. Validate first if you need to reject incomplete data.
+
+```sh
+curl -fsS 'http://127.0.0.1:18081/render/odt?template=invoice' \
+  -H 'Content-Type: application/json' \
+  --data-binary @invoice.json -o invoice.odt
+```
+
+## POST /render/pdf
+
+Works like `/render/odt` and returns `application/pdf`. Returns `503` if the server runs with `--no-pdf`.
+
+## POST /convert/pdf
+
+Converts a document to PDF as it is, without reading template tags or data. Use it for ODT files your application has already filled or edited. The file still goes through the [archive limits](#limits).
+
+```sh
+curl -fsS -F template=@letter.odt http://127.0.0.1:18081/convert/pdf -o letter.pdf
+```
+
+## GET or POST /
+
+A shorthand for `/render/pdf` that suits links and simple clients:
+
+- `GET` with the `vars` query parameter carries the data in the URL.
+- The response has `Content-Disposition: inline` with a file name taken from the template, such as `invoice.pdf`, so browsers display it.
+- Errors that return `422` on the other endpoints return `400` here.
+
+```sh
+curl -fsSG 'http://127.0.0.1:18081/' --data-urlencode 'template=invoice' \
+  --data-urlencode 'vars@invoice.json' -o invoice.pdf
+```
+
+## Responses and errors
+
+Successful document responses include `Cache-Control: no-store` and a `Server-Timing` header. `odt` is the render time in milliseconds and `pdf` is the conversion time.
+
+Errors return JSON with an `error` message, such as `{"error": "template unavailable"}`.
+
+| Status | Cause |
+| --- | --- |
+| `400` | Malformed request, missing or unknown template, both an upload and a template name, data that isn't a JSON object, or an upload over the size limit |
+| `422` | The template doesn't compile, validation failed, or rendering failed |
+| `502` | PDF conversion failed or timed out |
+| `503` | PDF export is disabled, or the server is already handling eight requests |
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Template size | 32 MiB |
+| Files in the ODT archive | 2,048 |
+| Uncompressed archive size | 64 MiB |
+| Loop iterations per render | 100,000 in total |
+| Rendered document size | 64 MiB uncompressed |
+| Requests handled at once | 8. Further requests get `503`. |

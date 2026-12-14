@@ -1,0 +1,44 @@
+/* Matches the playground: deep green accent, mint highlight, green-tinted greys. */
+:root {
+  --sl-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --sl-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Dark mode */
+  --sl-color-accent-low: #0f3a31;
+  --sl-color-accent: #3f9d86;
+  --sl-color-accent-high: #b9e6cf;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #e9efee;
+  --sl-color-gray-2: #c3cecc;
+  --sl-color-gray-3: #8a9d9a;
+  --sl-color-gray-4: #566a67;
+  --sl-color-gray-5: #34433f;
+  --sl-color-gray-6: #22302d;
+  --sl-color-black: #151e1c;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d9eee3;
+  --sl-color-accent: #176354;
+  --sl-color-accent-high: #104b41;
+  --sl-color-white: #192d2b;
+  --sl-color-gray-1: #23393a;
+  --sl-color-gray-2: #33494a;
+  --sl-color-gray-3: #526a68;
+  --sl-color-gray-4: #84999a;
+  --sl-color-gray-5: #cbd6d4;
+  --sl-color-gray-6: #eaf0ef;
+  --sl-color-gray-7: #f6faf8;
+  --sl-color-black: #ffffff;
+}
+
+.site-title {
+  color: var(--sl-color-white);
+  font-size: 22px;
+  font-weight: 730;
+  letter-spacing: -0.8px;
+}
+
+.site-title img {
+  height: 30px;
+}

@@ -1,47 +1,64 @@
 ---
-title: Getting started
+title: Quickstart
 description: Render your first LibreOffice Writer template with ShredPDF.
 ---
 
-ShredPDF turns a LibreOffice Writer document and JSON data into an editable ODT or a PDF. You can run it from the command line, embed it in a [Go application](/library/), or call the [HTTP API](/http/).
+ShredPDF generates PDFs from templates you design in LibreOffice Writer. Add placeholders, conditions and loops to an ordinary document, then fill it with JSON data to produce a finished PDF or an editable ODT. Run it from the command line, call the [HTTP API](/http/), or embed it in a [Go application](/library/).
 
-To run the API without installing Go or LibreOffice, follow [Docker and template folders](/docker/).
+## Install ShredPDF
 
-## Render the example invoice
+Install ShredPDF using one of the following methods:
 
-From the project root, build the CLI with Go 1.25 or newer. These commands work without LibreOffice.
-
-```sh
-go build -o shredpdf ./cmd/shredpdf
-./shredpdf inspect examples/invoice.odt
-./shredpdf validate examples/invoice.odt --data examples/invoice.json
-./shredpdf render examples/invoice.odt --data examples/invoice.json --output result.odt
-```
-
-Open the result in Writer. You should see two lines for Design and Printing. Edit the quantities in the JSON file and run the last command again to recalculate the totals.
+- [Docker image](/install/#docker-image), which includes LibreOffice for PDF export
+- [Prebuilt binary](/install/#prebuilt-binary) for Linux or macOS
+- [go install](/install/#go-install) with Go 1.25 or newer
+- [Go library](/install/#go-library) to render from your own application
 
 ## Write your first template
 
-Create a Writer document, type the following line and save it as `letter.odt`.
+Create a document in LibreOffice Writer. Add the following lines and format them however you like. Then save it as `letter.odt`.
 
 ```text
 Hello {{ customer.name }}!
-```
-
-Supply the data on standard input.
-
-```sh
-echo '{"customer":{"name":"Alex"}}' | ./shredpdf render letter.odt --data - --output hello.odt
+Your order {{ order.reference }} is on its way.
 ```
 
 Writer can split a tag across text formatting spans. Keep each individual tag in one paragraph or cell. The inserted text inherits the style of the opening delimiter.
 
-## Export a PDF
+Save the data to fill it with as `data.json`.
 
-Install LibreOffice Writer, its Java bindings and a JDK 17 or newer. Make sure `soffice` and `java` are on PATH. On Debian, install libreoffice-writer, libreoffice-java-common and openjdk-17-jdk-headless. Install the fonts used by the original document too.
-
-```sh
-./shredpdf convert hello.odt --output hello.pdf
+```json
+{ "customer": { "name": "Alex" }, "order": { "reference": "A-1042" } }
 ```
 
-For a bundled environment, run the [playground](/playground/) with Docker. For repeated requests, use a persistent [worker pool](/library/#pdf-export).
+## Work with your template
+
+These commands run on any `.odt` template. Only PDF output needs LibreOffice.
+
+| Command | What it does |
+| --- | --- |
+| `shredpdf inspect letter.odt` | Lists the variables the template uses, with a JSON Schema for its input |
+| `shredpdf validate letter.odt --data data.json` | Checks your data against the template's inferred schema |
+| `shredpdf render letter.odt --data data.json --output out.odt` | Fills the template and saves an editable ODT |
+| `shredpdf render letter.odt --data data.json --output out.pdf` | Fills the template and exports a PDF |
+| `shredpdf convert out.odt --output out.pdf` | Exports an existing ODT to PDF without template processing |
+| `shredpdf serve --playground` | Opens a browser [playground](/playground/) to edit data and preview the result |
+
+Pass `--data -` to read JSON from standard input.
+
+```sh
+echo '{"customer":{"name":"Sam"},"order":{"reference":"B-7"}}' \
+  | shredpdf render letter.odt --data - --output sam.odt
+```
+
+Use `validate --schema schema.json` to check the template against your application's schema. Run `shredpdf help` for every command and option.
+
+## Export a PDF
+
+PDF output needs LibreOffice Writer, its Java bindings and a JDK 17 or newer. See [PDF export outside Docker](/install/#pdf-export-outside-docker). To skip installing these, run the [playground](/playground/) or the [server](/server/) with Docker. For repeated requests, use a persistent [worker pool](/library/#pdf-export).
+
+## Next steps
+
+- [Values and fields](/values/) covers expressions and field declarations.
+- [Conditions and loops](/control-flow/) shows how to add optional sections and repeated content.
+- [Tables and pages](/tables/) covers repeated table rows and pages.

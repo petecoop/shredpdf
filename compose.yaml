@@ -1,5 +1,7 @@
 services:
   shredpdf:
+    image: ghcr.io/petecoop/shredpdf:latest
+    # Contributors: `docker compose up --build` builds this checkout instead.
     build: .
     ports:
       - "127.0.0.1:${ODT_PORT:-18081}:8080"

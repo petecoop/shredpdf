@@ -46,3 +46,18 @@ Assignments affect following expressions in the current scope. Each loop iterati
 ```
 
 Comments are omitted from output. Keep the comment in one paragraph. The original template still contains its text.
+
+## Convert existing templates
+
+If you are migrating from Blade-style templates, rewrite their directives as native expressions, including those in headers and footers. Directives starting with `@` are ordinary text to ShredPDF. Dollar-prefixed variables and arrow access are invalid inside expressions.
+
+| Intent | Writer text |
+| --- | --- |
+| Output a value | `{{ invoice_address }}` |
+| Repeat a row for every line | `{% row line in lines %}{{ loop.iteration }}. {{ line.name }}` |
+| Output a value in another cell of that row | `{{ line.quantity }}` |
+| Show a column heading conditionally | `{% if has_discounts %}List{% endif %}` |
+| Mark a checkbox | `{% if correction_type == "Scrap" %}X{% endif %}` |
+| Display a signature when present | `{% if signature %}{% image signature width="2cm" %}{% endif %}` |
+
+Run `shredpdf inspect template.odt` to check the inferred fields. Render representative data and look for any remaining literal directives.

@@ -47,8 +47,8 @@ Thank you, {{ customer.name }}.
 ```
 
 ```sh
-./shredpdf render contract.odt --includes fragments --data contract.json --output signed.odt
-./shredpdf serve --playground --includes fragments
+shredpdf render contract.odt --includes fragments --data contract.json --output signed.odt
+shredpdf serve --playground --includes fragments
 ```
 
 The CLI registers the directory's top-level .txt files by basename at startup. Restart the server after editing them. Include names are literal strings. A template has no filesystem access. The [Go API](/extensions/) can register fragments directly.

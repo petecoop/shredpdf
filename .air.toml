@@ -1,0 +1,29 @@
+# Live reload for `task dev`. Rebuilds and restarts the server when Go code,
+# the PDF worker or the embedded playground changes.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/shredpdf ./cmd/shredpdf"
+  entrypoint = ["./tmp/shredpdf"]
+  args_bin = [
+    "serve",
+    "--addr", "127.0.0.1:8090",
+    "--templates", "examples",
+    "--playground",
+    "--docs-proxy", "http://localhost:4321",
+  ]
+  include_ext = ["go", "java", "html", "css", "js"]
+  exclude_dir = ["docs", "tmp", "testdata", ".task", ".git", "dist"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 300
+  # Give the PDF pool time to shut LibreOffice down cleanly.
+  send_interrupt = true
+  kill_delay = "5s"
+  stop_on_error = true
+
+[log]
+  main_only = true
+
+[misc]
+  clean_on_exit = true
