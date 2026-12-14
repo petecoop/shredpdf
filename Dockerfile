@@ -6,7 +6,7 @@ COPY docs/ ./
 COPY server/web/ /server/web/
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 ARG TARGETOS TARGETARCH VERSION=""
 WORKDIR /src
 COPY go.mod go.sum ./

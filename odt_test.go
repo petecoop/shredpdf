@@ -100,7 +100,7 @@ func TestRowsAndSchema(t *testing.T) {
 	}
 }
 func TestBlocks(t *testing.T) {
-	tmpl := fixture(t, `<t:p>{% for group in groups %}</t:p><t:p>{% if group.show %}</t:p><t:p>{% for entry in group.items %}</t:p><t:p>{{ entry.date | date("d/m/Y") }}</t:p><t:p>{% endfor %}</t:p><t:p>{% else %}</t:p><t:p>hidden</t:p><t:p>{% endif %}</t:p><t:p>{% endfor %}</t:p>`)
+	tmpl := fixture(t, `<t:p>{% for group in groups %}</t:p><t:p>{% if group.show %}</t:p><t:p>{% for entry in group.items %}</t:p><t:p>{{ entry.date | date("dd/MM/yyyy") }}</t:p><t:p>{% endfor %}</t:p><t:p>{% else %}</t:p><t:p>hidden</t:p><t:p>{% endif %}</t:p><t:p>{% endfor %}</t:p>`)
 	data := map[string]any{"groups": []any{map[string]any{"show": true, "items": []any{map[string]any{"date": "2026-02-01"}}}, map[string]any{}}}
 	d, err := tmpl.Render(data)
 	if err != nil {

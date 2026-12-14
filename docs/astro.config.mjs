@@ -40,10 +40,10 @@ export default defineConfig({
         { label: 'Running the server', slug: 'server' },
         { label: 'HTTP API', slug: 'http' },
         { label: 'Templates', items: [
-          { label: 'Values and fields', slug: 'values' },
+          { label: 'Values, filters and fields', slug: 'values' },
           { label: 'Conditions and loops', slug: 'control-flow' },
           { label: 'Tables and pages', slug: 'tables' },
-          { label: 'Filters and images', slug: 'filters' },
+          { label: 'Images', slug: 'images' },
         ] },
         { label: 'Integration', items: [
           { label: 'Go library', slug: 'library' },

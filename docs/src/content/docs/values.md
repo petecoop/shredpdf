@@ -1,6 +1,6 @@
 ---
-title: Values and fields
-description: Write expressions, declare input fields and use local variables.
+title: Values, filters and fields
+description: Write expressions, format values with filters, declare input fields and use local variables.
 ---
 
 ## Read input data
@@ -17,6 +17,66 @@ Use double braces to output a value. A dot follows a path through nested objects
 A missing path renders as empty text. The null coalescing operator uses the fallback only for missing or null values. A zero, false or empty string is retained. The renderer escapes XML characters and preserves line breaks and tabs.
 
 Use numbers, quoted strings, true, false and null in expressions. Supported operators include `+ - * /`, numeric comparisons, `== !=`, `and or not` and `??`. Filters bind more tightly than arithmetic. Use parentheses to filter a calculated result. String comparisons are case-sensitive.
+
+## Format with filters
+
+Apply filters from left to right with a pipe. Quotes around string arguments are required.
+
+| Expression | Result |
+| --- | --- |
+| `name \| upper` or `name \| lower` | Uppercase or lowercase text |
+| `name \| length` | Unicode characters, or item count for an array |
+| `reference \| default("Draft")` | Fallback for null or missing values |
+| `amount \| number(2)` | Fixed decimal places from 0 to 15 |
+| `amount \| currency("GBP")` or `currency("EUR", "de")` | Any ISO 4217 currency, formatted for a locale (default `en`) |
+| `issued \| date("long")` or `date("dd/MM/yyyy", "en-GB")` | ISO date or RFC3339 timestamp, formatted with a locale style or a pattern |
+| `tags \| join(", ")` | Scalar array joined with a separator |
+| `items \| sum("price")` | Sum of numeric fields |
+| `items \| where("active", true)` | Items with a matching scalar property |
+
+`currency` uses CLDR data. The currency code sets the decimal places: JPY has 0, GBP has 2 and KWD has 3. The optional locale, such as `de`, `fr-CA` or `en-IN`, sets the symbol, where it goes, the separators and the digit grouping. `1234.5 | currency("EUR", "de")` gives `1.234,50 €`. An unknown currency code is a render error.
+
+Numbers use float64. Calculate precision-sensitive financial amounts in your application.
+
+```text
+{{ items | where("active", true) | sum("price") | currency("GBP") }}
+```
+
+### Dates
+
+`date` takes a style or a pattern, then an optional locale that defaults to `en`. A style uses the locale's own layout, so it is the simplest way to get a correct date for each audience.
+
+| Style | `en` | `en-GB` | `de` |
+| --- | --- | --- | --- |
+| `short` | 12/14/26 | 14/12/26 | 14.12.26 |
+| `medium` | Dec 14, 2026 | 14 Dec 2026 | 14.12.2026 |
+| `long` | December 14, 2026 | 14 December 2026 | 14. Dezember 2026 |
+| `full` | Monday, December 14, 2026 | Monday, 14 December 2026 | Montag, 14. Dezember 2026 |
+
+For a fixed layout, use a [CLDR date pattern](https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table), the same syntax as ICU, Java and JavaScript's `Intl`. Repeating a letter changes the width: `M` gives 3, `MM` gives 03, `MMM` gives Mar and `MMMM` gives March. Month and weekday names follow the locale.
+
+| Field | Letters | Example |
+| --- | --- | --- |
+| Year | `y` `yy` `yyyy` | 2026, 26, 2026 |
+| Quarter | `Q` `QQQ` | 4, Q4 |
+| Month | `M` `MM` `MMM` `MMMM` | 3, 03, Mar, March |
+| Day of month, day of year | `d` `dd`, `D` | 5, 05, 64 |
+| Weekday | `EEE` `EEEE` | Thu, Thursday |
+| Hour 0–23, 1–12 | `H` `HH`, `h` `hh` | 15, 3 |
+| AM or PM | `a` | PM |
+| Minute, second, fraction | `mm`, `ss`, `SSS` | 04, 05, 123 |
+| Time zone offset | `Z`, `XXX` | +0100, +01:00 (`XXX` gives Z for UTC) |
+
+Put literal words in single quotes and write `''` for an apostrophe. Any other unquoted letter is an error, so a misspelt pattern fails instead of printing the wrong text.
+
+```text
+{{ issued | date("dd/MM/yyyy") }}                    → 05/03/2026
+{{ issued | date("EEEE d MMMM y 'at' HH:mm") }}      → Thursday 5 March 2026 at 15:04
+{{ issued | date("d MMMM y", "fr") }}                → 5 mars 2026
+{{ issued | date("full", "pt-BR") }}                 → quinta-feira, 5 de março de 2026
+```
+
+A regional locale such as `de-AT` falls back to its language, then to `en`. Times are shown in the offset of the timestamp you pass in.
 
 ## Declare a field
 
@@ -46,18 +106,3 @@ Assignments affect following expressions in the current scope. Each loop iterati
 ```
 
 Comments are omitted from output. Keep the comment in one paragraph. The original template still contains its text.
-
-## Convert existing templates
-
-If you are migrating from Blade-style templates, rewrite their directives as native expressions, including those in headers and footers. Directives starting with `@` are ordinary text to ShredPDF. Dollar-prefixed variables and arrow access are invalid inside expressions.
-
-| Intent | Writer text |
-| --- | --- |
-| Output a value | `{{ invoice_address }}` |
-| Repeat a row for every line | `{% row line in lines %}{{ loop.iteration }}. {{ line.name }}` |
-| Output a value in another cell of that row | `{{ line.quantity }}` |
-| Show a column heading conditionally | `{% if has_discounts %}List{% endif %}` |
-| Mark a checkbox | `{% if correction_type == "Scrap" %}X{% endif %}` |
-| Display a signature when present | `{% if signature %}{% image signature width="2cm" %}{% endif %}` |
-
-Run `shredpdf inspect template.odt` to check the inferred fields. Render representative data and look for any remaining literal directives.

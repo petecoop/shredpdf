@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Compilation binds explicit application callbacks. No reflection or method lookup.
@@ -44,6 +43,9 @@ func (p *parser) accept(s string) bool {
 var precedence = map[string]int{"??": 1, "or": 2, "||": 2, "and": 3, "&&": 3, "==": 4, "!=": 4, "<": 5, ">": 5, "<=": 5, ">=": 5, "+": 6, "-": 6, "*": 7, "/": 7, "|": 9}
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*$`)
 var filters = map[string]int{"number": 1, "sum": 1, "join": 1, "where": 2, "upper": 0, "lower": 0, "length": 0, "date": 1, "currency": 1, "default": 1}
+
+// Trailing arguments a built-in filter may omit.
+var optionalArgs = map[string]int{"currency": 1, "date": 1}
 
 func parse(s string) (*expr, error) {
 	return registry{}.parse(s)
@@ -153,7 +155,10 @@ func (p *parser) read(min int) (*expr, error) {
 				}
 				f.args = append(f.args, args...)
 			}
-			if builtin && len(f.args) != count+1 {
+			if given := len(f.args) - 1; builtin && (given < count || given > count+optionalArgs[name]) {
+				if optionalArgs[name] > 0 {
+					return nil, fmt.Errorf("%s expects %d to %d arguments", name, count, count+optionalArgs[name])
+				}
 				return nil, fmt.Errorf("%s expects %d arguments", name, count)
 			}
 			if custom != nil {
@@ -266,6 +271,10 @@ func (e *expr) eval(s *scope) (any, error) {
 		switch e.name {
 		case "number", "join", "sum", "where":
 			return collection(e.name, args[0], args[1:])
+		case "currency":
+			return formatCurrency(args[0], args[1:])
+		case "date":
+			return formatDate(args[0], args[1:])
 		}
 		var param any
 		if len(args) > 1 {
@@ -368,7 +377,6 @@ func filter(name string, a, b any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	arg, _ := b.(string)
 	switch name {
 	case "length":
 		return float64(len([]rune(v))), nil
@@ -376,25 +384,6 @@ func filter(name string, a, b any) (any, error) {
 		return strings.ToUpper(v), nil
 	case "lower":
 		return strings.ToLower(v), nil
-	case "currency":
-		n, ok := a.(float64)
-		if !ok {
-			return nil, fmt.Errorf("currency expects number")
-		}
-		symbol := map[string]string{"GBP": "£", "USD": "$", "EUR": "€"}[arg]
-		if symbol == "" {
-			symbol = arg + " "
-		}
-		return fmt.Sprintf("%s%.2f", symbol, n), nil
-	case "date":
-		d, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			d, err = time.Parse("2006-01-02", v)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return d.Format(strings.NewReplacer("Y", "2006", "m", "01", "d", "02", "H", "15", "i", "04", "s", "05").Replace(arg)), nil
 	}
 	return nil, fmt.Errorf("unknown filter %s", name)
 }
