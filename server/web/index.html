@@ -12,7 +12,14 @@
 <body>
 <header>
   <div class="brand"><img src="logo.svg" width="30" height="34" alt="">ShredPDF <span>Playground</span></div>
-  <div class="actions"><a id="docs" class="button" href="../docs/" target="_blank" rel="noopener" hidden>Docs</a><button id="example">Load example</button><label class="button primary" for="pick">Open template</label><input id="pick" type="file" accept=".odt" class="hidden-input"></div>
+  <div class="actions">
+   <div class="picker" id="picker" hidden>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.25" stroke="currentColor" stroke-width="1.5"/><path d="m11 11 3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <input id="search" type="search" role="combobox" aria-label="Open a template from the server" aria-autocomplete="list" aria-expanded="false" aria-controls="choices" placeholder="Search templates" autocomplete="off" spellcheck="false">
+    <kbd aria-hidden="true">/</kbd>
+    <ul id="choices" role="listbox" aria-label="Templates" hidden></ul>
+   </div>
+   <a id="docs" class="button" href="../docs/" target="_blank" rel="noopener" hidden>Docs</a><button id="example">Load example</button><label class="button primary" for="pick">Open template</label><input id="pick" type="file" accept=".odt" class="hidden-input"></div>
 </header>
 <main>
  <section class="editor">

@@ -52,7 +52,7 @@ func NewHandler(o Options) http.Handler {
 	h := &handler{engine: o.Engine, templates: o.Templates, converter: o.Converter, cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8)}
 	mux := http.NewServeMux()
 	if o.Playground {
-		mountPlayground(mux)
+		mountPlayground(mux, h)
 	}
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]bool{"ok": true, "pdf": o.Converter != nil})

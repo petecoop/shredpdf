@@ -24,7 +24,25 @@ docker run --rm -p 127.0.0.1:18081:8080 \
 
 Open [localhost:18081/playground/](http://127.0.0.1:18081/playground/).
 
-To use named templates through the API alongside the playground, [mount a templates folder](/server/#templates).
+## Open templates from a folder
+
+Start the playground with a templates folder to browse it from the page. A search box appears in the header. Press <kbd>/</kbd> to focus it, type part of a name, then choose a template with the mouse or the arrow keys and <kbd>Enter</kbd>.
+
+```sh
+shredpdf serve --playground --templates ./templates
+```
+
+With Docker, mount the folder at `/templates` and include it in the command:
+
+```sh
+docker run --rm -p 127.0.0.1:18081:8080 \
+  --mount "type=bind,source=$PWD/templates,target=/templates,readonly" \
+  ghcr.io/petecoop/shredpdf:latest serve --addr :8080 --templates /templates --playground
+```
+
+The list refreshes each time you open the search box. After you save a template in Writer, choose it again to load the new version. The same folder also serves [named templates](/server/#templates) through the API.
+
+The playground's template list is only available when the playground is enabled. Anyone who can reach the playground can see and download every template in the folder.
 
 ## Check a document
 

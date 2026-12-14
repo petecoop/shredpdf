@@ -60,28 +60,35 @@ func (h *handler) readInput(r *http.Request) (requestInput, error) {
 	if name == "" {
 		return in, errors.New("no template specified")
 	}
+	var err error
+	in.template, err = h.readNamed(name)
+	return in, err
+}
+
+// readNamed reads one template from the templates folder by name, with or
+// without the .odt extension.
+func (h *handler) readNamed(name string) ([]byte, error) {
 	if h.templates == nil {
-		return in, errors.New("disk templates disabled")
+		return nil, errors.New("disk templates disabled")
 	}
 	// Accept a single filename only. The CLI supplies a rooted filesystem to
 	// additionally prevent a symlink inside the directory from escaping.
 	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "/\\:\x00") || strings.HasPrefix(name, ".") {
-		return in, errors.New("invalid template name")
+		return nil, errors.New("invalid template name")
 	}
 	if !strings.HasSuffix(name, ".odt") {
 		name += ".odt"
 	}
 	f, err := h.templates.Open(name)
 	if err != nil {
-		return in, errors.New("template unavailable")
+		return nil, errors.New("template unavailable")
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return in, errors.New("template unavailable")
+		return nil, errors.New("template unavailable")
 	}
-	in.template, err = readTemplate(f)
-	return in, err
+	return readTemplate(f)
 }
 func readTemplate(r io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, shredpdf.MaxInput+1))

@@ -5,6 +5,7 @@ const format = value => JSON.stringify(value, null, 2);
 const human = key => key.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 let template, inspection, values, active = 'fields', pdfEnabled = false;
 let sourceURL, previewURL, timer, pending, version = 0, loadID = 0;
+let serverTemplates = [], matches = [], activeChoice = -1, currentTemplate = null;
 function element(tag, parent, text, cls) {
   const e = document.createElement(tag);
   if (text !== undefined) e.textContent = text;
@@ -185,7 +186,71 @@ async function download(ext) {
     setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   } catch(e) {if (id===version) status(e.message,true);}
 }
-async function openFile(file) {
+const fileSize = n => n < 1024 ? n+' B' : n < 1048576 ? Math.round(n/1024)+' KB' : (n/1048576).toFixed(1)+' MB';
+function highlight(parent, text, query) {
+  const at = query ? text.toLowerCase().indexOf(query) : -1;
+  if (at < 0) { parent.textContent = text; return; }
+  parent.append(text.slice(0, at));
+  element('mark', parent, text.slice(at, at + query.length));
+  parent.append(text.slice(at + query.length));
+}
+async function loadTemplates() {
+  try {
+    const res = await fetch('templates', {cache: 'no-store'});
+    if (!res.ok) return;
+    serverTemplates = (await res.json()).templates;
+    $('picker').hidden = false;
+    if (!$('choices').hidden) drawChoices();
+  } catch {}
+}
+function drawChoices() {
+  const query = $('search').value.trim().toLowerCase();
+  matches = serverTemplates.filter(t => t.name.toLowerCase().includes(query));
+  activeChoice = Math.min(Math.max(activeChoice, 0), matches.length - 1);
+  $('choices').replaceChildren();
+  matches.forEach((t, i) => {
+    const li = element('li', $('choices'));
+    li.id = 'choice-' + i;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(i === activeChoice));
+    li.classList.toggle('current', t.name === currentTemplate);
+    highlight(element('span', li), t.name.replace(/\.odt$/, ''), query);
+    element('small', li, fileSize(t.size));
+    li.title = t.name + ' · modified ' + new Date(t.modified).toLocaleString();
+    li.onmousedown = e => e.preventDefault();
+    li.onclick = () => chooseTemplate(t.name);
+    li.onmousemove = () => { if (activeChoice !== i) { activeChoice = i; markActive(); } };
+  });
+  if (!matches.length) {
+    const li = element('li', $('choices'), serverTemplates.length ? 'No templates match' : 'No .odt files in the templates folder', 'empty');
+    li.setAttribute('aria-disabled', 'true');
+  }
+  markActive();
+}
+function markActive() {
+  $('choices').querySelectorAll('[role=option]').forEach((li, i) => li.setAttribute('aria-selected', String(i === activeChoice)));
+  const li = $('choice-' + activeChoice);
+  if (li) { $('search').setAttribute('aria-activedescendant', li.id); li.scrollIntoView({block: 'nearest'}); }
+  else $('search').removeAttribute('aria-activedescendant');
+}
+function showChoices(open) {
+  $('choices').hidden = !open;
+  $('search').setAttribute('aria-expanded', String(open));
+  if (open) { activeChoice = Math.max(0, serverTemplates.findIndex(t => t.name === currentTemplate)); drawChoices(); }
+  else $('search').removeAttribute('aria-activedescendant');
+}
+async function chooseTemplate(name) {
+  showChoices(false);
+  $('search').value = '';
+  $('search').blur();
+  try {
+    const res = await fetch('templates/' + encodeURIComponent(name), {cache: 'no-store'});
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Template unavailable');
+    await openFile(new File([await res.blob()], name), name);
+  } catch (e) { status(e.message, true); loadTemplates(); }
+}
+async function openFile(file, serverName = null) {
+  currentTemplate = serverName;
   const id = ++loadID;
   invalidate(); controls(false);
   inspection = null;
@@ -251,6 +316,26 @@ for (const ext of ['odt','pdf']) $(ext).onclick=()=>download(ext);
 window.ondragover=e=>{e.preventDefault();$('overlay').hidden=false;};
 window.ondragleave=e=>{if (!e.relatedTarget)$('overlay').hidden=true;};
 window.ondrop=e=>{e.preventDefault();$('overlay').hidden=true;if(e.dataTransfer.files[0])openFile(e.dataTransfer.files[0]);};
+$('search').onfocus = () => { showChoices(true); loadTemplates(); };
+$('search').onblur = () => showChoices(false);
+$('search').oninput = () => { activeChoice = 0; showChoices(true); };
+$('search').onkeydown = e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if ($('choices').hidden) return showChoices(true);
+    if (matches.length) activeChoice = (activeChoice + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+    markActive();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (matches[activeChoice]) chooseTemplate(matches[activeChoice].name);
+  } else if (e.key === 'Escape') {
+    if ($('search').value) { $('search').value = ''; drawChoices(); } else $('search').blur();
+  }
+};
+window.addEventListener('keydown', e => {
+  if (e.key === '/' && !$('picker').hidden && !e.target.closest('input,textarea,[contenteditable]')) { e.preventDefault(); $('search').focus(); }
+});
+loadTemplates();
 fetch('../docs/',{method:'HEAD'}).then(r=>{$('docs').hidden=!r.ok;}).catch(()=>{});
 fetch('../health').then(r=>r.json()).then(info=>{pdfEnabled=info.pdf;if (!loadID)openFile();})
 .catch(()=>{status('Service unavailable',true);clearPreview('Could not reach the local API.',true);});
