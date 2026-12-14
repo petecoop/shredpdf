@@ -35,3 +35,13 @@ func TestStrictOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidQueueOptions(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, flag := range []string{"--max-concurrent=0", "--max-concurrent=-1", "--queue-timeout=0s", "--queue-timeout=-1s"} {
+		if err := run(ctx, []string{"serve", "--no-pdf", "--addr=127.0.0.1:0", flag}); err == nil {
+			t.Errorf("accepted %s", flag)
+		}
+	}
+}

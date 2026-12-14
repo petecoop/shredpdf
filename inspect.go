@@ -24,12 +24,20 @@ type Variable struct {
 	Path      string   `json:"path"`
 	Type      string   `json:"type"`
 	Required  bool     `json:"required"`
-	Locations []string `json:"locations"`
+	Locations []string `json:"locations,omitempty"`
 }
+
+// InspectOptions selects additional details for an inspection report.
+type InspectOptions struct {
+	Verbose bool // Include variable and AST source locations.
+	AST     bool // Include template operations grouped by XML part.
+}
+
 type Inspection struct {
-	Variables []*Variable `json:"variables"`
-	Schema    *Schema     `json:"schema"`
-	Warnings  []string    `json:"warnings,omitempty"`
+	AST       map[string][]Node `json:"ast,omitempty"`
+	Variables []*Variable       `json:"variables"`
+	Schema    *Schema           `json:"schema"`
+	Warnings  []string          `json:"warnings,omitempty"`
 }
 type alias struct {
 	path     string
@@ -38,19 +46,29 @@ type alias struct {
 	group bool
 }
 type inspector struct {
-	fields map[string]*field
+	verbose bool
+	fields  map[string]*field
 	Inspection
 	vars    map[string]*Variable
 	aliases map[string]alias
 }
 
+// Inspect returns the full variable report, including source locations.
 func (t *Template) Inspect() Inspection {
-	i := inspector{fields: t.fields, vars: map[string]*Variable{}, aliases: map[string]alias{}, Inspection: Inspection{Schema: &Schema{Type: "object"}, Variables: []*Variable{}}}
+	return t.InspectWithOptions(InspectOptions{Verbose: true})
+}
+
+// InspectWithOptions returns a compact report unless additional details are requested.
+func (t *Template) InspectWithOptions(opts InspectOptions) Inspection {
+	i := inspector{verbose: opts.Verbose, fields: t.fields, vars: map[string]*Variable{}, aliases: map[string]alias{}, Inspection: Inspection{Schema: &Schema{Type: "object"}, Variables: []*Variable{}}}
 	for _, file := range []string{"content.xml", "styles.xml"} {
 		if n := t.parts[file]; n != nil {
 			i.aliases = map[string]alias{}
 			i.visit(n, true)
 		}
+	}
+	if opts.AST {
+		i.AST = t.ast(opts.Verbose)
 	}
 	return i.Inspection
 }
@@ -115,7 +133,7 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 		i.vars[path] = v
 		i.Variables = append(i.Variables, v)
 	}
-	if len(v.Locations) == 0 || v.Locations[len(v.Locations)-1] != loc {
+	if i.verbose && (len(v.Locations) == 0 || v.Locations[len(v.Locations)-1] != loc) {
 		v.Locations = append(v.Locations, loc)
 	}
 	f := i.fields[path]
@@ -341,7 +359,7 @@ func (t *Template) Validate(data any) error {
 	if err != nil {
 		return err
 	}
-	return t.Inspect().Schema.validate(t.defaults(m), "$")
+	return t.InspectWithOptions(InspectOptions{}).Schema.validate(t.defaults(m), "$")
 }
 func (s *Schema) validate(data any, path string) error {
 	ok := true
@@ -400,7 +418,7 @@ func (s *Schema) validate(data any, path string) error {
 // ValidateSchema checks the template's referenced paths against an application's
 // available fields. It accepts the same object/array subset emitted by Inspect.
 func (t *Template) ValidateSchema(available *Schema) error {
-	for _, v := range t.Inspect().Variables {
+	for _, v := range t.InspectWithOptions(InspectOptions{}).Variables {
 		s := available
 		for _, part := range schemaSteps(v.Path) {
 			if s == nil {

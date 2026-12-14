@@ -40,12 +40,12 @@ func versionString() string {
 }
 
 const usage = `Usage: shredpdf <command> [file.odt] [options]
-  inspect   file.odt
+  inspect   file.odt [--verbose]
   validate  file.odt [--strict] [--data data.json] [--schema schema.json]
   render    file.odt [--strict] --data data.json --output result.odt|result.pdf
   convert   file.odt --output result.pdf
   version
-  serve     [--strict] [--no-uploads] [--no-convert] [--render-timeout 30s] [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--samples DIR] [--docs] [--includes DIR] [--log-format text|json]
+  serve     [--strict] [--no-uploads] [--no-convert] [--max-concurrent 8] [--queue-timeout 30s] [--render-timeout 30s] [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--samples DIR] [--docs] [--includes DIR] [--log-format text|json]
 Use - for JSON on stdin. Run shredpdf serve --help for pool options.`
 
 func main() {
@@ -70,6 +70,10 @@ func run(ctx context.Context, args []string) error {
 	args = args[1:]
 	var c pdf.Config
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	var verbose bool
+	if cmd == "inspect" {
+		flags.BoolVar(&verbose, "verbose", false, "include source locations for each variable")
+	}
 	playground := flags.Bool("playground", false, "serve the web playground at /playground/")
 	serveDocs := flags.Bool("docs", false, "serve the documentation at /docs/ (release builds only)")
 	docsProxy := flags.String("docs-proxy", "", "development: serve /docs/ from a running docs dev server at this URL")
@@ -80,6 +84,8 @@ func run(ctx context.Context, args []string) error {
 	strict := flags.Bool("strict", false, "validate data and check selected expressions while rendering")
 	noUploads := flags.Bool("no-uploads", false, "accept named templates only")
 	noConvert := flags.Bool("no-convert", false, "disable the direct PDF conversion endpoint")
+	maxConcurrent := flags.Int("max-concurrent", server.DefaultMaxConcurrent, "maximum active document requests")
+	queueTimeout := flags.Duration("queue-timeout", server.DefaultQueueTimeout, "maximum wait for a document request slot")
 	renderTimeout := flags.Duration("render-timeout", 30*time.Second, "time limit for ODT rendering")
 	noPDF := flags.Bool("no-pdf", false, "disable PDF service")
 	logFormat := flags.String("log-format", "text", "server log format: text or json")
@@ -88,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 	output := flags.String("output", "", "output path")
 	flags.IntVar(&c.Workers, "workers", 1, "number of resident workers")
 	flags.IntVar(&c.RestartAfter, "restart-after", 100, "jobs per worker")
-	flags.DurationVar(&c.Timeout, "timeout", 30*time.Second, "worker timeout including queueing")
+	flags.DurationVar(&c.Timeout, "timeout", 30*time.Second, "PDF conversion timeout including the wait for a worker")
 	flags.StringVar(&c.Office, "soffice", "soffice", "LibreOffice executable")
 	flags.StringVar(&c.Java, "java", "java", "JDK executable")
 	flags.StringVar(&c.Classpath, "classpath", "", "UNO Java classpath")
@@ -136,6 +142,12 @@ func run(ctx context.Context, args []string) error {
 	if cmd == "serve" {
 		if path != "" {
 			return errors.New(usage)
+		}
+		if *maxConcurrent <= 0 {
+			return errors.New("--max-concurrent must be positive")
+		}
+		if *queueTimeout <= 0 {
+			return errors.New("--queue-timeout must be positive")
 		}
 		if *noUploads && (*templates == "" || *playground) {
 			return errors.New("--no-uploads requires --templates and is incompatible with --playground")
@@ -186,6 +198,7 @@ func run(ctx context.Context, args []string) error {
 			converter = pool
 		}
 		var api http.Handler = server.NewHandler(server.Options{
+			MaxConcurrent: *maxConcurrent, QueueTimeout: *queueTimeout,
 			NoUploads: *noUploads, NoConvert: *noConvert, Strict: *strict, RenderTimeout: *renderTimeout,
 			Engine: engine, Templates: files, Converter: converter, Playground: *playground, Samples: sampleFiles,
 		})
@@ -206,7 +219,13 @@ func run(ctx context.Context, args []string) error {
 		if timeout == 0 {
 			timeout = 30 * time.Second
 		}
-		srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: timeout + *renderTimeout + 60*time.Second}
+		processingTimeout := *queueTimeout + *renderTimeout + timeout
+		srv := &http.Server{
+			Addr: *addr, Handler: handler,
+			ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second,
+			ReadTimeout:  *queueTimeout + 60*time.Second,
+			WriteTimeout: processingTimeout + 60*time.Second,
+		}
 		ln, err := net.Listen("tcp", *addr)
 		if err != nil {
 			return err
@@ -230,7 +249,7 @@ func run(ctx context.Context, args []string) error {
 			return err
 		case <-ctx.Done():
 			slog.Info("shutting down")
-			shutdown, cancel := context.WithTimeout(context.Background(), timeout+*renderTimeout+10*time.Second)
+			shutdown, cancel := context.WithTimeout(context.Background(), processingTimeout+10*time.Second)
 			defer cancel()
 			return srv.Shutdown(shutdown)
 		}
@@ -284,7 +303,7 @@ func run(ctx context.Context, args []string) error {
 		case "inspect":
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
-			return enc.Encode(t.Inspect())
+			return enc.Encode(t.InspectWithOptions(shredpdf.InspectOptions{Verbose: verbose}))
 		case "validate":
 			if *schemaPath != "" {
 				b, err := os.ReadFile(*schemaPath)

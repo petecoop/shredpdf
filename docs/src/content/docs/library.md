@@ -42,6 +42,7 @@ Templates accept JSON-compatible maps and structs. Use JSON tags to match field 
 | Method | Purpose |
 | --- | --- |
 | `t.Inspect()` | Return variables, locations, warnings and an inferred schema |
+| `t.InspectWithOptions(shredpdf.InspectOptions{})` | Return the compact CLI and HTTP report. Set `Verbose: true` for locations and `AST: true` for parsed operations. |
 | `t.AST()` | Return operations grouped by document part, without asset data or callbacks |
 | `t.RenderStrict(data)` | Check the schema and render with missing output checks. Use `t.RenderStrictContext(ctx, data)` for cancellation. |
 | `t.Validate(data)` | Check required fields and supported types after defaults |
@@ -74,15 +75,23 @@ Before converting documents from untrusted sources with `pool.Convert`, check th
 ## Embed the HTTP service
 
 ```go
-import "github.com/petecoop/shredpdf/server"
+import (
+    "time"
+
+    "github.com/petecoop/shredpdf/server"
+)
 
 handler := server.NewHandler(server.Options{
     Engine: engine,
     Converter: pool,
     Templates: root.FS(),
     Playground: true,
+    MaxConcurrent: 8,
+    QueueTimeout: 30 * time.Second,
 })
 mux.Handle("/docs/", http.StripPrefix("/docs", handler))
 ```
 
-Create the root with `os.OpenRoot` and keep it open for the handler lifetime. An `embed.FS` or another trusted `fs.FS` also works. `server.WithTemplates(pool, fsys)` is a shorthand for a handler with named templates, and `server.New(nil)` creates one with PDF disabled. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. Set `Strict`, `NoUploads`, `NoConvert` and `RenderTimeout` in `server.Options` to control rendering and accepted inputs. `NoUploads` disables the playground. The default render timeout is 30 seconds. Cancellation is cooperative and cannot interrupt a running custom callback. The handler caches up to eight templates of 2 MiB or less with an estimated compiled size of at most 8 MiB each, keyed by the archive's SHA-256. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.
+Create the root with `os.OpenRoot` and keep it open for the handler lifetime. An `embed.FS` or another trusted `fs.FS` also works. `server.WithTemplates(pool, fsys)` is a shorthand for a handler with named templates, and `server.New(nil)` creates one with PDF disabled. All options are optional. Without a converter PDF routes return 503. The playground is opt-in. Set `Strict`, `NoUploads`, `NoConvert` and `RenderTimeout` in `server.Options` to control rendering and accepted inputs. `NoUploads` disables the playground. The default render timeout is 30 seconds. Cancellation is cooperative and cannot interrupt a running custom callback. Set `server.Options.MaxConcurrent` and `QueueTimeout` to tune the [request queue](/server/#request-queue). Non-positive values select the defaults of eight active document requests and a 30-second wait. Waiting requests leave on context cancellation or receive HTTP 503 on queue timeout. The PDF pool timeout starts separately when conversion is requested.
+
+The handler caches up to eight templates of 2 MiB or less with an estimated compiled size of at most 8 MiB each, keyed by the archive's SHA-256. See [custom extensions](/extensions/) for constructing an engine and the [HTTP API](/http/) for request formats.

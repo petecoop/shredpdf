@@ -31,16 +31,28 @@ func TestPlaygroundInspection(t *testing.T) {
 	}
 	defer root.Close()
 	h := NewHandler(Options{Engine: shredpdf.New(), Templates: root.FS()})
-	for _, ast := range []bool{false, true} {
-		path := "/templates/inspect?template=invoice"
-		if ast {
-			path += "&ast=1"
-		}
+	for _, tc := range []struct {
+		query        string
+		ast, verbose bool
+	}{
+		{"", false, false}, {"&verbose=1", false, true}, {"&ast=1", true, false},
+		{"&ast=1&verbose=true", true, true}, {"&verbose=false", false, false},
+	} {
+		path := "/templates/inspect?template=invoice" + tc.query
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
-		if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(`"ast":`)) != ast || bytes.Contains(w.Body.Bytes(), []byte("office:body")) {
-			t.Fatal(w.Body.String())
+		body := w.Body.Bytes()
+		if w.Code != 200 || bytes.Contains(body, []byte(`"ast":`)) != tc.ast ||
+			bytes.Contains(body, []byte(`"locations":`)) != tc.verbose ||
+			bytes.Contains(body, []byte(`"location":`)) != (tc.ast && tc.verbose) ||
+			bytes.Contains(body, []byte("office:body")) {
+			t.Fatalf("%s: %s", path, body)
 		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/templates/inspect?template=invoice&verbose=bad", nil))
+	if w.Code != 400 {
+		t.Fatal(w.Code)
 	}
 }
 

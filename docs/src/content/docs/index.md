@@ -37,7 +37,7 @@ These commands run on any `.odt` template. Only PDF output needs LibreOffice.
 
 | Command | What it does |
 | --- | --- |
-| `shredpdf inspect letter.odt` | Lists the variables the template uses, with a JSON Schema for its input |
+| `shredpdf inspect letter.odt` | Lists variables and their JSON Schema. Add `--verbose` to see where each variable appears. |
 | `shredpdf validate letter.odt --data data.json` | Checks your data against the template's inferred schema |
 | `shredpdf render letter.odt --data data.json --output out.odt` | Fills the template and saves an editable ODT |
 | `shredpdf render letter.odt --data data.json --output out.pdf` | Fills the template and exports a PDF |

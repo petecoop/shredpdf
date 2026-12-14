@@ -50,11 +50,13 @@ The image runs `serve --addr :8080 --templates /templates --docs` by default. A 
 | `--strict` | off | Require strict rendering and strict validation when data is supplied. Clients cannot turn it off. |
 | `--no-uploads` | off | Only accept named templates. Requires `--templates` and excludes `--playground`. |
 | `--no-convert` | off | Disable `POST /convert/pdf` while keeping template rendering available. |
+| `--max-concurrent` | `8` | Maximum number of document requests processed at once. Must be positive. |
+| `--queue-timeout` | `30s` | Maximum wait for a request slot. Must be positive. |
 | `--render-timeout` | `30s` | Time allowed for ODT rendering, separate from PDF conversion. |
 | `--includes` | none | Folder of `.txt` [shared fragments](/control-flow/#include-shared-wording) |
 | `--log-format` | `text` | Request log format, `text` or `json`, written to stderr |
 
-The [pool options](#pool-options) are described below.
+See [request queue](#request-queue) and [PDF pool options](#pool-options) for how these limits interact.
 
 ### Without Docker
 
@@ -119,6 +121,18 @@ The image includes the Liberation fonts, which are metric-compatible with Arial,
 
 Without Docker, install fonts into your operating system as usual.
 
+## Request queue
+
+Inspection, validation, rendering and conversion share the same request limit. By default, ShredPDF processes eight requests at once. If 50 arrive together, the other 42 wait for slots to open. The handler waits before reading each request body. Health and readiness checks bypass the queue.
+
+A request that waits longer than `--queue-timeout` gets `503` with `{"error":"request queue timeout"}`. A cancelled request leaves the queue. To allow longer bursts without increasing the number of documents held in memory, increase the queue timeout.
+
+```sh
+shredpdf serve --templates ./templates --max-concurrent 8 --queue-timeout 60s --workers 2
+```
+
+In this example, up to eight requests can be active, and two can convert to PDF at once. An active request keeps its slot while it waits for a PDF worker. The request queue, ODT render and PDF conversion each have a separate time budget. Allow for all three when setting client and proxy timeouts.
+
 ## Pool options
 
 Each PDF worker is a LibreOffice process with its own profile, temporary folder and Java bridge. A worker handles one conversion at a time. Requests wait in a queue when all workers are busy.
@@ -126,7 +140,7 @@ Each PDF worker is a LibreOffice process with its own profile, temporary folder 
 | Option | Default | Description |
 | --- | --- | --- |
 | `--workers` | `1` | Number of workers. Each one uses a LibreOffice process's worth of memory. |
-| `--timeout` | `30s` | Time limit for one conversion, including time waiting in the queue |
+| `--timeout` | `30s` | Time limit for PDF conversion, including the wait for a PDF worker |
 | `--restart-after` | `100` | Number of conversions after which a worker is replaced |
 
 A worker that fails or times out is replaced in the background. Run `shredpdf serve --help` to see every option. If LibreOffice is not at its default location outside Docker, also see `--soffice`, `--java`, `--classpath` and `--library-path`.

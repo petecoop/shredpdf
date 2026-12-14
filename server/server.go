@@ -18,6 +18,11 @@ import (
 	"github.com/petecoop/shredpdf"
 )
 
+const (
+	DefaultMaxConcurrent = 8
+	DefaultQueueTimeout  = 30 * time.Second
+)
+
 // Options configures one handler. Configure the engine before serving requests.
 type Options struct {
 	Converter     shredpdf.Converter
@@ -28,22 +33,26 @@ type Options struct {
 	NoConvert     bool
 	Strict        bool
 	RenderTimeout time.Duration
+	// MaxConcurrent limits active document requests. Non-positive values use DefaultMaxConcurrent.
+	MaxConcurrent int
+	// QueueTimeout limits the wait before reading a request body. Non-positive values use DefaultQueueTimeout.
+	QueueTimeout time.Duration
 	// Samples is an optional folder of JSON data for the playground. A file
 	// named like a template, such as invoice.json for invoice.odt, fills the
 	// form when that template is opened from the templates folder.
 	Samples fs.FS
 }
 type handler struct {
-	noUploads, strict bool
-	renderTimeout     time.Duration
-	engine            *shredpdf.Engine
-	templates         fs.FS
-	samples           fs.FS
-	converter         shredpdf.Converter
-	mu                sync.Mutex
-	cache             map[[32]byte]*shredpdf.Template
-	order             [][32]byte
-	slots             chan struct{}
+	noUploads, strict           bool
+	renderTimeout, queueTimeout time.Duration
+	engine                      *shredpdf.Engine
+	templates                   fs.FS
+	samples                     fs.FS
+	converter                   shredpdf.Converter
+	mu                          sync.Mutex
+	cache                       map[[32]byte]*shredpdf.Template
+	order                       [][32]byte
+	slots                       chan struct{}
 }
 
 // New returns a bounded HTTP handler. A nil converter disables PDF routes.
@@ -65,10 +74,17 @@ func NewHandler(o Options) http.Handler {
 	if o.RenderTimeout <= 0 {
 		o.RenderTimeout = 30 * time.Second
 	}
+	if o.MaxConcurrent <= 0 {
+		o.MaxConcurrent = DefaultMaxConcurrent
+	}
+	if o.QueueTimeout <= 0 {
+		o.QueueTimeout = DefaultQueueTimeout
+	}
 	h := &handler{
-		noUploads: o.NoUploads, strict: o.Strict, renderTimeout: o.RenderTimeout,
+		queueTimeout: o.QueueTimeout,
+		noUploads:    o.NoUploads, strict: o.Strict, renderTimeout: o.RenderTimeout,
 		engine: o.Engine, templates: o.Templates, samples: o.Samples, converter: o.Converter,
-		cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8),
+		cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, o.MaxConcurrent),
 	}
 	mux := http.NewServeMux()
 	if o.Playground && !o.NoUploads {
@@ -136,11 +152,24 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		}
 		send(w, status, map[string]string{"error": err.Error()})
 	}
+	// Keep queued uploads out of the parser until a slot is available.
 	select {
 	case h.slots <- struct{}{}:
-		defer func() { <-h.slots }()
 	default:
-		fail(503, fmt.Errorf("server busy"))
+		timer := time.NewTimer(h.queueTimeout)
+		select {
+		case h.slots <- struct{}{}:
+			timer.Stop()
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			fail(http.StatusServiceUnavailable, errors.New("request queue timeout"))
+			return
+		}
+	}
+	defer func() { <-h.slots }()
+	if r.Context().Err() != nil {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, shredpdf.MaxInput+(10<<20))
@@ -161,14 +190,16 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/templates/inspect" {
-		if r.URL.Query().Get("ast") == "1" {
-			send(w, 200, struct {
-				shredpdf.Inspection
-				AST map[string][]shredpdf.Node `json:"ast"`
-			}{t.Inspect(), t.AST()})
-		} else {
-			send(w, 200, t.Inspect())
+		q := r.URL.Query()
+		opts := shredpdf.InspectOptions{AST: q.Get("ast") == "1"}
+		if q.Has("verbose") {
+			opts.Verbose, err = strconv.ParseBool(q.Get("verbose"))
+			if err != nil {
+				fail(400, errors.New("invalid verbose option"))
+				return
+			}
 		}
+		send(w, 200, t.InspectWithOptions(opts))
 		return
 	}
 	var data map[string]any

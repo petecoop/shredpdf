@@ -190,7 +190,7 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (Document,
 	}
 	m = t.defaults(m)
 	if strict {
-		if err := t.Inspect().Schema.validate(m, "$"); err != nil {
+		if err := t.InspectWithOptions(InspectOptions{}).Schema.validate(m, "$"); err != nil {
 			return nil, err
 		}
 	}

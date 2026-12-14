@@ -372,7 +372,7 @@ async function openFile(file, serverName = null, sample = null) {
     $('name').textContent = file.name;
     $('fileinfo').textContent = 'Drop another .odt here';
     if (!/\.odt$/i.test(file.name) || file.size>32*1024*1024) throw new Error('Choose an ODT file up to 32 MiB.');
-    const result = await (await request('templates/inspect?ast=1')).json();
+    const result = await (await request('templates/inspect?ast=1&verbose=1')).json();
     if (id!==loadID) return;
     inspection = result;
     values = data || seed(result.schema);

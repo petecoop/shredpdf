@@ -23,15 +23,18 @@ func expressionNode(e *expr) *Node {
 	return n
 }
 
-func outline(nodes []*node) []Node {
+func outline(nodes []*node, verbose bool) []Node {
 	var result []Node
 	for _, x := range nodes {
-		children := outline(x.children)
+		children := outline(x.children, verbose)
 		if x.value == nil && x.field == nil && x.kind != "pagebreak" && x.kind != "include" {
 			result = append(result, children...)
 			continue
 		}
-		n := Node{Kind: x.kind, Name: x.name, Location: x.loc, Expression: expressionNode(x.value), Children: children, Otherwise: outline(x.other)}
+		n := Node{Kind: x.kind, Name: x.name, Expression: expressionNode(x.value), Children: children, Otherwise: outline(x.other, verbose)}
+		if verbose {
+			n.Location = x.loc
+		}
 		if x.field != nil {
 			n.Name = x.field.path
 		}
@@ -39,10 +42,11 @@ func outline(nodes []*node) []Node {
 	}
 	return result
 }
-func (t *Template) AST() map[string][]Node {
+func (t *Template) AST() map[string][]Node { return t.ast(true) }
+func (t *Template) ast(verbose bool) map[string][]Node {
 	out := map[string][]Node{}
 	for name, root := range t.parts {
-		out[name] = outline(root.children)
+		out[name] = outline(root.children, verbose)
 	}
 	return out
 }

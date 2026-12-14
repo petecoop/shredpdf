@@ -79,14 +79,12 @@ curl -fsS -X POST 'http://127.0.0.1:18081/templates/inspect?template=invoice'
       "label": "Customer name",
       "path": "customer.name",
       "type": "string",
-      "required": true,
-      "locations": ["content.xml paragraph 1 (table 0, row 0, cell 0)"]
+      "required": true
     },
     {
       "path": "invoice.items[].price",
       "type": "number",
-      "required": true,
-      "locations": ["content.xml paragraph 13 (table 1, row 2, cell 3)"]
+      "required": true
     }
   ],
   "schema": {
@@ -109,11 +107,17 @@ curl -fsS -X POST 'http://127.0.0.1:18081/templates/inspect?template=invoice'
 | `variables[].type` | `string`, `number`, `boolean`, `date`, `image`, `array`, `object` or `unknown`. It comes from a [field declaration](/values/#declare-a-field) or from how the template uses the value. |
 | `variables[].required` | `false` when the value only appears in a condition branch or has a default |
 | `variables[].label` | The label from the field declaration, if any |
-| `variables[].locations` | Where the value appears, by XML part and paragraph |
+| `variables[].locations` | Only with `verbose=1`. Lists the XML part, paragraph and table coordinates for each use. |
 | `schema` | JSON Schema for the data. Unknown types have no type constraint. |
 | `warnings` | Only present when there are issues, such as a value used as two different types or a computed collection whose fields can't be inferred |
 
-Add `?ast=1` to also return the parsed template as `ast`. It's keyed by XML part, such as `content.xml` and `styles.xml`. Each node has a `kind` and, depending on the kind, a `name`, `location`, `value`, `expression`, `children` and `otherwise` (the else branch).
+Add `verbose=1` to include source locations. For example, the following request shows where each variable appears in the invoice.
+
+```sh
+curl -fsS -X POST 'http://127.0.0.1:18081/templates/inspect?template=invoice&verbose=1'
+```
+
+Add `ast=1` to also return the parsed template as `ast`. It's keyed by XML part, such as `content.xml` and `styles.xml`. Each node has a `kind` and, depending on the kind, a `name`, `value`, `expression`, `children` and `otherwise` (the else branch). Use `ast=1&verbose=1` to include each node’s `location` where available. Errors still include source locations when available, even without `verbose`.
 
 ## POST /templates/validate
 
@@ -186,7 +190,7 @@ Errors return JSON with an `error` message, such as `{"error": "template unavail
 | `422` | The template doesn't compile, validation failed, or rendering failed |
 | `504` | ODT rendering exceeded `--render-timeout` |
 | `502` | PDF conversion failed or timed out |
-| `503` | PDF export is disabled, or the server is already handling eight requests |
+| `503` | The [request queue](/server/#request-queue) timed out, PDF export is disabled, or `/ready` has no warmed PDF worker |
 
 ## Limits
 
@@ -197,4 +201,5 @@ Errors return JSON with an `error` message, such as `{"error": "template unavail
 | Uncompressed archive size | 64 MiB |
 | Loop iterations per render | 100,000 in total |
 | Rendered document size | 64 MiB uncompressed |
-| Requests handled at once | 8. Further requests get `503`. |
+| Active document requests | 8 by default (`--max-concurrent`). Additional requests wait for a slot. |
+| Request queue timeout | 30 seconds by default (`--queue-timeout`). On expiry the server returns `503` with `{"error":"request queue timeout"}`. |
