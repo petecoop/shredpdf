@@ -62,7 +62,6 @@ func NewHandler(o Options) http.Handler {
 	}
 	for _, method := range []string{"GET", "POST"} {
 		mux.HandleFunc(method+" /{$}", h.execute)
-		mux.HandleFunc(method+" /index.php", h.execute)
 	}
 	return mux
 }
@@ -93,7 +92,7 @@ func (h *handler) compile(b []byte) (*shredpdf.Template, error) {
 	return t, nil
 }
 func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
-	legacy := r.URL.Path == "/" || r.URL.Path == "/index.php"
+	legacy := r.URL.Path == "/"
 	fail := func(status int, err error) {
 		if legacy && status == 422 {
 			status = 400

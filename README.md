@@ -1,6 +1,6 @@
 # ShredPDF
 
-Compile LibreOffice Writer templates once, inspect their inputs and render ODT documents from Go, the CLI or HTTP. A separate Go-managed pool can export PDFs locally. No Gotenberg service is required.
+Compile LibreOffice Writer templates once, inspect their inputs and render ODT documents from Go, the CLI or HTTP. A separate Go-managed pool can export PDFs locally.
 
 ## Quick start
 
@@ -32,7 +32,7 @@ Use `npm run build` to generate a static site in docs/dist. The site is independ
 
 ## Run the PDF service with templates on disk
 
-The server accepts named templates and multipart uploads at the same time. With Docker Compose, the included configuration mounts the examples directory read-only and publishes port 18081 on localhost. Set ODT_PORT=8081 to use the original PHP port when it is free.
+The server accepts named templates and multipart uploads at the same time. With Docker Compose, the included configuration mounts the examples directory read-only and publishes port 18081 on localhost. Set ODT_PORT to use a different port.
 
 ```sh
 docker compose up --build -d
@@ -79,7 +79,7 @@ The CLI defaults to upload-only mode when --templates is omitted. Names select o
 
 ### Request formats
 
-The PHP generator's GET and POST routes work at / and /index.php. POST a JSON object directly, without a data wrapper. A URL-encoded vars parameter takes precedence over the POST body. Prefer POST for sensitive values since URLs can appear in logs.
+GET and POST requests to / render a named template. POST a JSON object directly, without a data wrapper. A URL-encoded vars parameter takes precedence over the POST body. Prefer POST for sensitive values since URLs can appear in logs.
 
 ```sh
 curl -fsSG 'http://127.0.0.1:18081/' --data-urlencode 'template=invoice' \
@@ -248,7 +248,7 @@ curl -fsS -F template=@examples/invoice.odt -F 'data=<examples/invoice.json' \
 
 | Route | Result |
 | --- | --- |
-| GET or POST / and /index.php | Inline PDF from a named template |
+| GET or POST / | Inline PDF from a named template |
 | GET /health | Handler availability and whether PDF is configured |
 | POST /templates/inspect | Variable metadata and schema, plus the parsed tree with ?ast=1 |
 | POST /templates/validate | Compile and optionally validate data and/or a schema form field |
@@ -260,7 +260,7 @@ curl -fsS -F template=@examples/invoice.odt -F 'data=<examples/invoice.json' \
 
 This is a local service without authentication. Put it behind access controls. Archive checks limit inputs to 32 MiB, 2,048 entries and 64 MiB expanded. Rendering limits loops to 100,000 total iterations and output entries to 64 MiB combined. The HTTP handler admits eight requests at once.
 
-Templates cannot execute PHP. The UNO loader disables macros and document updates. The library preserves other archive entries, which may include external references, scripts, embedded objects and stale previews. It does not sanitise uploaded documents. Before accepting untrusted uploads, isolate conversion in a low-privilege container with no network egress, no sensitive mounts and resource limits. Run the PDF service separately if your main app has access to secrets.
+Templates cannot execute code. The UNO loader disables macros and document updates. The library preserves other archive entries, which may include external references, scripts, embedded objects and stale previews. It does not sanitise uploaded documents. Before accepting untrusted uploads, isolate conversion in a low-privilege container with no network egress, no sensitive mounts and resource limits. Run the PDF service separately if your main app has access to secrets.
 
 ## Tests
 

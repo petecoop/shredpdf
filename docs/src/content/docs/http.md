@@ -11,6 +11,8 @@ Start the service from the project root.
 
 The default address is 127.0.0.1:8080. Remove `--templates examples` for uploads only. Omit `--playground` to disable the web editor.
 
+The server logs its address on startup and one line per request, with method, path, status, response size and duration, to stderr. Add `--log-format json` to write each record as a JSON object instead.
+
 For container setup, see [Docker and template folders](/docker/). The Docker examples use host port 18081.
 
 ## Choose a template source
@@ -40,7 +42,6 @@ curl -fsS -H 'Content-Type: application/json' --data-binary @examples/invoice.js
 | POST /render/pdf | Rendered PDF |
 | POST /convert/pdf | Convert an existing ODT directly, leaving template syntax intact |
 | GET or POST / | Inline PDF for a named template |
-| GET or POST /index.php | Alias of the root PDF route |
 
 Add `?ast=1` to inspection for a parsed tree alongside the schema. Supply a multipart schema string to validation to compare the document with an application's available fields. Omit data for a compile-only check.
 

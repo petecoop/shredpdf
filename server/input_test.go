@@ -62,7 +62,7 @@ func TestNamedTemplates(t *testing.T) {
 	for _, tc := range []struct{ method, path, body, want string }{
 		{"POST", "/?template=bill", `{"test":"Body"}`, "Body"},
 		{"GET", "/?template=bill&vars=" + vars, "", "Query"},
-		{"POST", "/index.php?template=bill.odt&vars=" + vars, `{"test":"Ignored"}`, "Query"},
+		{"POST", "/?template=bill.odt&vars=" + vars, `{"test":"Ignored"}`, "Query"},
 	} {
 		w := request(tc.method, tc.path, tc.body, 200)
 		if w.Header().Get("Content-Disposition") != "inline; filename=bill.pdf" || w.Header().Get("Content-Type") != "application/pdf" {

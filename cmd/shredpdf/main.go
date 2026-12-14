@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,7 +28,7 @@ const usage = `Usage: shredpdf <command> [file.odt] [options]
   validate  file.odt [--data data.json] [--schema schema.json]
   render    file.odt --data data.json --output result.odt|result.pdf
   convert   file.odt --output result.pdf
-  serve     [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--includes DIR]
+  serve     [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--includes DIR] [--log-format text|json]
 Use - for JSON on stdin. Run shredpdf serve --help for pool options.`
 
 func main() {
@@ -52,6 +54,7 @@ func run(ctx context.Context, args []string) error {
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	templates := flags.String("templates", "", "directory of named ODT templates (disabled by default)")
 	noPDF := flags.Bool("no-pdf", false, "disable PDF service")
+	logFormat := flags.String("log-format", "text", "server log format: text or json")
 	schemaPath := flags.String("schema", "", "available input schema JSON path")
 	data := flags.String("data", "", "JSON data path or -")
 	output := flags.String("output", "", "output path")
@@ -103,6 +106,11 @@ func run(ctx context.Context, args []string) error {
 		if path != "" {
 			return errors.New(usage)
 		}
+		logger, err := newLogger(*logFormat, os.Stderr)
+		if err != nil {
+			return err
+		}
+		slog.SetDefault(logger)
 		var files fs.FS
 		if *templates != "" {
 			root, err := os.OpenRoot(*templates)
@@ -121,13 +129,28 @@ func run(ctx context.Context, args []string) error {
 			defer pool.Close()
 			converter = pool
 		}
-		srv := &http.Server{Addr: *addr, Handler: server.NewHandler(server.Options{Engine: engine, Templates: files, Converter: converter, Playground: *playground}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: c.Timeout + 60*time.Second}
+		handler := server.Logging(server.NewHandler(server.Options{Engine: engine, Templates: files, Converter: converter, Playground: *playground}), nil)
+		srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, WriteTimeout: c.Timeout + 60*time.Second}
+		ln, err := net.Listen("tcp", *addr)
+		if err != nil {
+			return err
+		}
+		base := serverURL(ln.Addr())
+		pdfState := "enabled"
+		if *noPDF {
+			pdfState = "disabled"
+		}
+		slog.Info("shredpdf listening", "url", base, "pdf", pdfState)
+		if *playground {
+			slog.Info("playground ready", "url", base+"/playground/")
+		}
 		done := make(chan error, 1)
-		go func() { done <- srv.ListenAndServe() }()
+		go func() { done <- srv.Serve(ln) }()
 		select {
 		case err := <-done:
 			return err
 		case <-ctx.Done():
+			slog.Info("shutting down")
 			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			return srv.Shutdown(shutdown)
@@ -224,4 +247,29 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	return os.WriteFile(*output, b, 0600)
+}
+
+// serverURL turns a listener address into a browsable URL, showing localhost
+// for wildcard binds such as :8080 or 0.0.0.0:8080.
+func serverURL(a net.Addr) string {
+	host, port, err := net.SplitHostPort(a.String())
+	if err != nil {
+		return "http://" + a.String()
+	}
+	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+// newLogger returns a logger for the serve command. text keeps slog's default
+// line format; json writes one JSON object per record.
+func newLogger(format string, w io.Writer) (*slog.Logger, error) {
+	switch format {
+	case "text":
+		return slog.Default(), nil
+	case "json":
+		return slog.New(slog.NewJSONHandler(w, nil)), nil
+	}
+	return nil, fmt.Errorf("unknown --log-format %q: use text or json", format)
 }
