@@ -2,6 +2,9 @@ package server
 
 import (
 	"embed"
+	"encoding/json"
+	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"slices"
@@ -43,12 +46,77 @@ func mountPlayground(mux *http.ServeMux, h *handler) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(b)
 	})
+	if h.samples == nil {
+		return
+	}
+	mux.HandleFunc("GET /playground/samples/{name}", func(w http.ResponseWriter, r *http.Request) {
+		b, err := h.readSample(r.PathValue("name"))
+		if err != nil {
+			send(w, 404, map[string]string{"error": err.Error()})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(b)
+	})
+}
+
+// maxSample caps one sample file, matching the multipart data limit.
+const maxSample = 4 << 20
+
+// sampleName maps a template name to its sample file, e.g. invoice.odt to
+// invoice.json.
+func sampleName(name string) (string, error) {
+	name, err := templateName(name)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(name, ".odt") + ".json", nil
+}
+
+// readSample reads the sample data for one template. It must be a JSON object.
+func (h *handler) readSample(name string) ([]byte, error) {
+	name, err := sampleName(name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := h.samples.Open(name)
+	if err != nil {
+		return nil, errors.New("sample unavailable")
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("sample unavailable")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSample+1))
+	if err != nil || len(b) > maxSample {
+		return nil, errors.New("sample unavailable")
+	}
+	var obj map[string]any
+	if json.Unmarshal(b, &obj) != nil || obj == nil {
+		return nil, errors.New("sample " + name + " is not a JSON object")
+	}
+	return b, nil
+}
+
+// hasSample reports whether readSample can probably open the template's sample.
+func (h *handler) hasSample(template string) bool {
+	if h.samples == nil {
+		return false
+	}
+	name, err := sampleName(template)
+	if err != nil {
+		return false
+	}
+	info, err := fs.Stat(h.samples, name)
+	return err == nil && info.Mode().IsRegular()
 }
 
 type templateInfo struct {
 	Name     string    `json:"name"`
 	Size     int64     `json:"size"`
 	Modified time.Time `json:"modified"`
+	Sample   bool      `json:"sample,omitempty"` // a matching file exists in the samples folder
 }
 
 // listTemplates returns the .odt files that readNamed can open, sorted by name.
@@ -67,7 +135,7 @@ func (h *handler) listTemplates() ([]templateInfo, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		list = append(list, templateInfo{Name: name, Size: info.Size(), Modified: info.ModTime().UTC()})
+		list = append(list, templateInfo{Name: name, Size: info.Size(), Modified: info.ModTime().UTC(), Sample: h.hasSample(name)})
 	}
 	slices.SortFunc(list, func(a, b templateInfo) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return list, nil

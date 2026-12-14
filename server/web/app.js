@@ -4,7 +4,7 @@ const tabs = document.querySelectorAll('[data-view]');
 const format = value => JSON.stringify(value, null, 2);
 const human = key => key.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 let template, inspection, values, active = 'fields', pdfEnabled = false;
-let sourceURL, previewURL, timer, pending, version = 0, loadID = 0;
+let sourceURL, timer, pending, version = 0, loadID = 0;
 let serverTemplates = [], matches = [], activeChoice = -1, currentTemplate = null;
 function element(tag, parent, text, cls) {
   const e = document.createElement(tag);
@@ -22,11 +22,98 @@ function status(text, error = false) {
   $('status').textContent = text;
   $('status').classList.toggle('bad', error);
 }
+// PDF preview, drawn with the vendored PDF.js so it sits on the canvas like
+// paper instead of inside the browser's own viewer chrome.
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+const CSS_PER_PT = 96 / 72, FIT_MAX = 900, PAD = 24, GAP = 24, MAX_PIXELS = 16e6;
+let pdfjs, pdfWorker, doc = null, docTask = null, zoom = 'fit', shownScale = 0, drawID = 0, lazy = null, resizeTimer, wheelTimer, lastWidth = 0;
+function engine() {
+  pdfjs ??= import('./vendor/pdfjs/pdf.min.mjs').then(lib => {
+    lib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', document.baseURI).href;
+    pdfWorker = new lib.PDFWorker();
+    return lib;
+  }).catch(e => { pdfjs = null; throw e; });
+  return pdfjs;
+}
+function scaleFor(page) {
+  const width = page.getViewport({scale: 1}).width;
+  if (zoom !== 'fit') return zoom * CSS_PER_PT;
+  return Math.max(0.25, Math.min($('canvas').clientWidth - 2 * PAD, FIT_MAX) / width);
+}
+async function paint(entry) {
+  if (entry.painted) return;
+  entry.painted = true;
+  const {page, view, box} = entry;
+  const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(MAX_PIXELS / (view.width * view.height)));
+  const pixels = page.getViewport({scale: view.scale * ratio});
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(pixels.width);
+  canvas.height = Math.floor(pixels.height);
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', box.dataset.label);
+  try {
+    await page.render({canvas, viewport: pixels}).promise;
+    box.replaceChildren(canvas);
+  } catch {} // cancelled or the document was replaced
+}
+// show lays out every page of doc at the current zoom, paints the ones in view
+// and only then swaps them in, so live updates replace the old render in place.
+async function show() {
+  const id = ++drawID, current = doc;
+  const pages = await Promise.all(Array.from({length: current.numPages}, (_, i) => current.getPage(i + 1)));
+  if (id !== drawID) return;
+  const box = $('canvas'), scale = scaleFor(pages[0]);
+  const keepTop = scale === shownScale, ratio = box.scrollTop / Math.max(1, box.scrollHeight);
+  let top = PAD;
+  const entries = pages.map((page, i) => {
+    const view = page.getViewport({scale});
+    const el = document.createElement('div');
+    el.className = 'page';
+    el.style.width = Math.floor(view.width) + 'px';
+    el.style.height = Math.floor(view.height) + 'px';
+    el.dataset.label = 'Page ' + (i + 1) + ' of ' + pages.length;
+    const entry = {page, view, box: el, top};
+    top += Math.floor(view.height) + GAP;
+    return entry;
+  });
+  const target = keepTop ? box.scrollTop : ratio * (top - GAP + PAD);
+  const visible = entries.filter(e => e.top < target + box.clientHeight && e.top + e.view.height > target);
+  await Promise.all(visible.map(paint));
+  if (id !== drawID) return;
+  lazy?.disconnect();
+  lazy = new IntersectionObserver(seen => seen.forEach(s => {
+    if (!s.isIntersecting) return;
+    lazy.unobserve(s.target);
+    paint(entries.find(e => e.box === s.target));
+  }), {root: box, rootMargin: '800px 0px'});
+  entries.forEach(e => { if (!e.painted) lazy.observe(e.box); });
+  $('pages').replaceChildren(...entries.map(e => e.box));
+  $('pages').hidden = false;
+  $('message').hidden = true;
+  $('zoom').hidden = false;
+  box.scrollTop = target;
+  shownScale = scale;
+  $('zoom-fit').textContent = zoom === 'fit' ? 'Fit' : Math.round(zoom * 100) + '%';
+  $('zoom-fit').setAttribute('aria-label', 'Zoom ' + Math.round(scale / CSS_PER_PT * 100) + '%, fit to width');
+}
+const reshow = () => { if (doc) show().catch(() => {}); }; // fails only if the document was replaced
+function setZoom(next) {
+  zoom = next;
+  reshow();
+}
+function step(dir) {
+  const now = shownScale / CSS_PER_PT;
+  const next = dir > 0 ? ZOOMS.find(z => z > now + 0.01) : ZOOMS.findLast(z => z < now - 0.01);
+  if (next) setZoom(next);
+}
 function clearPreview(reason, error = false) {
-  $('preview').hidden = true;
-  $('preview').removeAttribute('src');
-  if (previewURL) URL.revokeObjectURL(previewURL);
-  previewURL = null;
+  drawID++;
+  lazy?.disconnect();
+  docTask?.destroy();
+  doc = docTask = null;
+  shownScale = 0;
+  $('pages').hidden = $('zoom').hidden = true;
+  $('pages').replaceChildren();
   $('message').hidden = false;
   $('message').textContent = reason;
   $('message').classList.toggle('bad', error);
@@ -125,7 +212,7 @@ function showTab(tab) {
   $('json').hidden = tab !== 'json';
   $('metadata').hidden = tab==='fields'||tab==='json';
   if (tab==='fields') drawFields();
-  if (tab==='json') $('json').value = format(values);
+  if (tab==='json') { $('json').value = format(values); jsonError(''); }
   if (tab==='schema'||tab==='ast') $('metadata').textContent = format(inspection[tab]);
 }
 function invalidate() {
@@ -154,21 +241,25 @@ async function render() {
   status('Rendering…');
   try {
     const res = await request('render/pdf',values,pending.signal);
-    const blob = await res.blob();
+    const data = new Uint8Array(await res.arrayBuffer());
     if (id !== version) return;
-    if (navigator.pdfViewerEnabled === false) {
-      clearPreview('This browser cannot show an inline PDF. Choose Save PDF to open the result.');
+    let lib;
+    try { lib = await engine(); } catch {
+      clearPreview('This browser cannot show the preview. Choose Save PDF to open the result.');
       status('PDF ready');
       return;
     }
-    clearPreview('');
-    previewURL = URL.createObjectURL(blob);
-    $('preview').src = previewURL + '#toolbar=0&view=FitH';
-    $('preview').hidden = false;
-    $('message').hidden = true;
+    const task = lib.getDocument({data, worker: pdfWorker}); // the shared worker outlives each document
+    const next = await task.promise;
+    if (id !== version) { task.destroy(); return; }
+    docTask?.destroy();
+    docTask = task;
+    doc = next;
+    await show();
+    if (id !== version) return;
     $('timing').textContent = [...(res.headers.get('Server-Timing')||'').matchAll(/(odt|pdf);dur=([\d.]+)/g)]
       .map(m=>m[1].toUpperCase()+' '+m[2]+' ms').join('  ·  ');
-    status('Preview ready');
+    status('Preview ready · ' + doc.numPages + (doc.numPages === 1 ? ' page' : ' pages'));
   } catch (e) {
     if (id!==version) return;
     clearPreview(e.message,true);status('Render failed',true);
@@ -215,8 +306,8 @@ function drawChoices() {
     li.setAttribute('aria-selected', String(i === activeChoice));
     li.classList.toggle('current', t.name === currentTemplate);
     highlight(element('span', li), t.name.replace(/\.odt$/, ''), query);
-    element('small', li, fileSize(t.size));
-    li.title = t.name + ' · modified ' + new Date(t.modified).toLocaleString();
+    element('small', li, (t.sample ? 'sample · ' : '') + fileSize(t.size));
+    li.title = t.name + ' · modified ' + new Date(t.modified).toLocaleString() + (t.sample ? ' · opens with its sample data' : '');
     li.onmousedown = e => e.preventDefault();
     li.onclick = () => chooseTemplate(t.name);
     li.onmousemove = () => { if (activeChoice !== i) { activeChoice = i; markActive(); } };
@@ -243,13 +334,20 @@ async function chooseTemplate(name) {
   showChoices(false);
   $('search').value = '';
   $('search').blur();
+  const hasSample = serverTemplates.find(t => t.name === name)?.sample;
   try {
-    const res = await fetch('templates/' + encodeURIComponent(name), {cache: 'no-store'});
+    const [res, sample] = await Promise.all([
+      fetch('templates/' + encodeURIComponent(name), {cache: 'no-store'}),
+      hasSample ? fetch('samples/' + encodeURIComponent(name), {cache: 'no-store'}).then(async r =>
+        r.ok ? {data: await r.json()} : {error: (await r.json().catch(() => ({}))).error || 'Sample unavailable'}
+      ).catch(() => ({error: 'Sample unavailable'})) : null,
+    ]);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Template unavailable');
-    await openFile(new File([await res.blob()], name), name);
+    await openFile(new File([await res.blob()], name), name, sample);
   } catch (e) { status(e.message, true); loadTemplates(); }
 }
-async function openFile(file, serverName = null) {
+// sample is {data} or {error} for a server template with a sample file.
+async function openFile(file, serverName = null, sample = null) {
   currentTemplate = serverName;
   const id = ++loadID;
   invalidate(); controls(false);
@@ -257,11 +355,12 @@ async function openFile(file, serverName = null) {
   clearPreview('Reading template…');status('Inspecting…');
   $('fields').replaceChildren();
   $('json').value = $('metadata').textContent = '';
+  jsonError('');
   $('warning').hidden = true;
   $('original').hidden = true;
   if (sourceURL) URL.revokeObjectURL(sourceURL);
   try {
-    let data;
+    let data = sample?.data;
     if (!file) {
       const [doc, sample] = await Promise.all([fetch('example/invoice.odt'),fetch('example/invoice.json')]);
       if (!doc.ok || !sample.ok) throw new Error('Example unavailable.');
@@ -280,9 +379,10 @@ async function openFile(file, serverName = null) {
     $('original').href = sourceURL = URL.createObjectURL(file);
     $('original').download = file.name;
     $('original').hidden = false;
-    $('fileinfo').textContent = result.variables.length+' fields · Drop an ODT to replace';
-    $('warning').textContent = (result.warnings || []).join(' · ');
-    $('warning').hidden = !result.warnings?.length;
+    $('fileinfo').textContent = result.variables.length+' fields' + (sample?.data ? ' · sample data' : '') + ' · Drop an ODT to replace';
+    const warnings = [...(result.warnings || []), ...(sample?.error ? [sample.error + ', starting from empty fields'] : [])];
+    $('warning').textContent = warnings.join(' · ');
+    $('warning').hidden = !warnings.length;
     showTab('fields');controls(true);
     if (pdfEnabled && $('live').checked) render();
     else {
@@ -299,18 +399,45 @@ $('validate').onclick = async () => {
     $('validation').className='';$('validation').textContent='Valid data';
   } catch(e) {if(id===version){$('validation').className='bad';$('validation').textContent=e.message;}}
 };
+function jsonError(message) {
+  $('json-error').textContent = message;
+  $('json-error').hidden = !message;
+  $('json').toggleAttribute('aria-invalid', Boolean(message));
+}
+// Invalid JSON keeps the last good preview and waits for the next valid edit.
 $('json').oninput = () => {
+  let obj;
   try {
-    const obj = JSON.parse($('json').value);
+    obj = JSON.parse($('json').value);
     if (!obj || typeof obj !== 'object'||Array.isArray(obj)) throw new Error('Expected a JSON object.');
-    values = obj;changed();
-  } catch(e) {invalidate();controls(false);clearPreview(e.message,true);status('Invalid JSON',true);}
+  } catch(e) {
+    invalidate();controls(false);jsonError(e.message);status('Invalid JSON',true);
+    return;
+  }
+  jsonError('');
+  values = obj;changed();
 };
 tabs.forEach(b=>b.onclick=()=>{if (active==='json'&&$('validate').disabled) return;showTab(b.dataset.view);});
 $('fields').onsubmit=e=>e.preventDefault();
 $('example').onclick=()=>openFile();
 $('pick').onchange=e=>{const f=e.target.files[0];if(f)openFile(f);e.target.value='';};
 $('refresh').onclick=render;
+$('zoom-in').onclick=()=>step(1);
+$('zoom-out').onclick=()=>step(-1);
+$('zoom-fit').onclick=()=>setZoom('fit');
+$('canvas').addEventListener('wheel', e => {
+  if (!(e.ctrlKey || e.metaKey) || !doc) return;
+  e.preventDefault(); // pinch on a trackpad arrives as ctrl+wheel
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => step(-e.deltaY), 60);
+}, {passive: false});
+new ResizeObserver(() => {
+  const width = $('canvas').clientWidth;
+  if (width === lastWidth) return;
+  lastWidth = width;
+  clearTimeout(resizeTimer);
+  if (zoom === 'fit') resizeTimer = setTimeout(reshow, 120);
+}).observe($('canvas'));
 $('live').onchange=()=>{if ($('live').checked)render();else clearTimeout(timer);};
 for (const ext of ['odt','pdf']) $(ext).onclick=()=>download(ext);
 window.ondragover=e=>{e.preventDefault();$('overlay').hidden=false;};

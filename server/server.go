@@ -22,10 +22,15 @@ type Options struct {
 	Templates  fs.FS
 	Engine     *shredpdf.Engine
 	Playground bool
+	// Samples is an optional folder of JSON data for the playground. A file
+	// named like a template, such as invoice.json for invoice.odt, fills the
+	// form when that template is opened from the templates folder.
+	Samples fs.FS
 }
 type handler struct {
 	engine    *shredpdf.Engine
 	templates fs.FS
+	samples   fs.FS
 	converter shredpdf.Converter
 	mu        sync.Mutex
 	cache     map[[32]byte]*shredpdf.Template
@@ -49,7 +54,7 @@ func NewHandler(o Options) http.Handler {
 	if o.Engine == nil {
 		o.Engine = shredpdf.New()
 	}
-	h := &handler{engine: o.Engine, templates: o.Templates, converter: o.Converter, cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8)}
+	h := &handler{engine: o.Engine, templates: o.Templates, samples: o.Samples, converter: o.Converter, cache: make(map[[32]byte]*shredpdf.Template), slots: make(chan struct{}, 8)}
 	mux := http.NewServeMux()
 	if o.Playground {
 		mountPlayground(mux, h)

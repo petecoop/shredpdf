@@ -44,6 +44,7 @@ The image runs `serve --addr :8080 --templates /templates --docs` by default. A 
 | `--addr` | `127.0.0.1:8080` | Address to listen on. Use `:8080` inside a container. |
 | `--templates` | none | Folder of named templates. Without it, the server accepts only uploads. |
 | `--playground` | off | Serves the [playground](#playground) at `/playground/` |
+| `--samples` | none | Folder of JSON sample data that the [playground](#sample-data) loads with each template. Needs `--playground` and `--templates`. |
 | `--docs` | off | Serves this documentation at `/docs/`. Available in the Docker image and prebuilt binaries. |
 | `--no-pdf` | off | Disables PDF export and skips starting LibreOffice |
 | `--includes` | none | Folder of `.txt` [shared fragments](/control-flow/#include-shared-wording) |
@@ -84,6 +85,16 @@ shredpdf serve --playground
 Without a templates folder, the playground loads a sample invoice. Choose **Source** to save that template and edit it in Writer. Use **Open template**, or drop an ODT onto the page, to load your own.
 
 With `--templates`, a search box in the header lists the folder. Press <kbd>/</kbd> to focus it, type part of a name, then choose a template with the mouse or with the arrow keys and <kbd>Enter</kbd>. The list refreshes each time you open the search box. After saving a template in Writer, choose it again to load the new version.
+
+### Sample data
+
+Add `--samples` with a folder of JSON files to open each template with example data instead of empty fields. A file is used when its name matches the template, so `invoice.json` goes with `invoice.odt`. Each file must hold a JSON object, like the data you send to `/render/pdf`.
+
+```sh
+shredpdf serve --playground --templates ./templates --samples ./samples
+```
+
+Templates with a sample show **sample** in the search list. Choose a template again to reload its sample and discard your edits. Like the templates, sample files are read on each request, so you can edit them without restarting the server. Templates without a sample open with empty fields as before.
 
 Once a template is open:
 

@@ -42,13 +42,20 @@ pre,#json{margin:0;padding:20px 22px;white-space:pre-wrap;font:13px/1.65 var(--b
 .toolbar{min-height:67px;padding:14px 21px;border-bottom:1px solid var(--brand-line);flex-wrap:wrap}
 .toolbar strong{margin-right:auto;font-size:16px}
 .live{gap:4px;font-size:13px;margin-right:6px}
-.canvas{background-color:var(--brand-canvas);background-image:radial-gradient(var(--brand-canvas-dot) .8px,transparent .8px);background-size:16px 16px;display:grid;place-items:center}
-iframe{width:100%;height:100%;border:none;min-height:0}
-#message{max-width:450px;text-align:center;padding:24px;color:var(--brand-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.canvas{background-color:var(--brand-canvas);background-image:radial-gradient(var(--brand-canvas-dot) .8px,transparent .8px);background-size:16px 16px;display:flex;flex-direction:column}
+#pages{width:max-content;min-width:100%;padding:24px;display:flex;flex-direction:column;gap:24px}
+.page{margin:0 auto;background:#fff;box-shadow:0 1px 2px rgb(25 45 43 / .12),0 8px 24px rgb(25 45 43 / .1)}
+.page canvas{display:block;width:100%;height:100%}
+.zoom{display:flex;align-items:center;gap:2px}
+.zoom button{padding:3px 9px;border-color:transparent;background:none;font-variant-numeric:tabular-nums}
+.zoom button:hover{background:var(--brand-hover)}
+#zoom-fit{min-width:56px}
+#message{margin:auto;max-width:450px;text-align:center;padding:24px;color:var(--brand-muted);white-space:pre-wrap;overflow-wrap:anywhere}
 footer{min-height:58px;justify-content:space-between;border-top:1px solid var(--brand-line);padding:10px 20px;color:var(--brand-muted);font-size:12px}
 #timing{font:12px var(--brand-mono)}
 #validation{overflow-wrap:anywhere}
 .bad,#message.bad{color:var(--brand-danger)}
+#json-error{background:var(--brand-danger-bg);color:var(--brand-danger);padding:10px 20px;border-top:1px solid var(--brand-line);font:12px/1.5 var(--brand-mono);max-height:96px;overflow:auto;overflow-wrap:anywhere}
 #warning{background:var(--brand-warning-bg);color:var(--brand-warning);padding:10px 20px;max-height:96px;overflow:auto}
 #overlay{position:fixed;inset:12px;background:var(--brand-overlay);border:2px dashed var(--brand-primary);display:grid;place-items:center;font-weight:650;font-size:20px;z-index:2;pointer-events:none}
 .picker{position:relative}

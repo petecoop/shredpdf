@@ -45,7 +45,7 @@ const usage = `Usage: shredpdf <command> [file.odt] [options]
   render    file.odt --data data.json --output result.odt|result.pdf
   convert   file.odt --output result.pdf
   version
-  serve     [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--docs] [--includes DIR] [--log-format text|json]
+  serve     [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--samples DIR] [--docs] [--includes DIR] [--log-format text|json]
 Use - for JSON on stdin. Run shredpdf serve --help for pool options.`
 
 func main() {
@@ -76,6 +76,7 @@ func run(ctx context.Context, args []string) error {
 	includes := flags.String("includes", "", "trusted directory of .txt template fragments")
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	templates := flags.String("templates", "", "directory of named ODT templates (disabled by default)")
+	samples := flags.String("samples", "", "playground: directory of JSON sample data named like the templates, e.g. invoice.json")
 	noPDF := flags.Bool("no-pdf", false, "disable PDF service")
 	logFormat := flags.String("log-format", "text", "server log format: text or json")
 	schemaPath := flags.String("schema", "", "available input schema JSON path")
@@ -153,6 +154,18 @@ func run(ctx context.Context, args []string) error {
 			defer root.Close()
 			files = root.FS()
 		}
+		var sampleFiles fs.FS
+		if *samples != "" {
+			if !*playground || *templates == "" {
+				return errors.New("--samples needs --playground and --templates")
+			}
+			root, err := os.OpenRoot(*samples)
+			if err != nil {
+				return err
+			}
+			defer root.Close()
+			sampleFiles = root.FS()
+		}
 		var converter shredpdf.Converter
 		if !*noPDF {
 			pool, err := pdf.NewPool(ctx, c)
@@ -162,7 +175,7 @@ func run(ctx context.Context, args []string) error {
 			defer pool.Close()
 			converter = pool
 		}
-		var api http.Handler = server.NewHandler(server.Options{Engine: engine, Templates: files, Converter: converter, Playground: *playground})
+		var api http.Handler = server.NewHandler(server.Options{Engine: engine, Templates: files, Converter: converter, Playground: *playground, Samples: sampleFiles})
 		switch {
 		case docsProxyURL != nil:
 			api = docsDevProxy(docsProxyURL, api)
