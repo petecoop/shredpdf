@@ -150,3 +150,19 @@ func TestRenderTimeout(t *testing.T) {
 		t.Fatal(rec.Code)
 	}
 }
+
+func TestPDFDisabledAndServerTiming(t *testing.T) {
+	h := NewHandler(Options{Templates: os.DirFS("../testdata")})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/render/pdf?template=basic-template", bytes.NewBufferString(`{"test":"OK"}`)))
+	if rec.Code != 503 || rec.Header().Get("Server-Timing") != "" {
+		t.Fatalf("expected 503 without Server-Timing, got %d %q", rec.Code, rec.Header().Get("Server-Timing"))
+	}
+
+	h = NewHandler(Options{Converter: &fake{}, Templates: os.DirFS("../testdata")})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/convert/pdf?template=basic-template", nil))
+	if rec.Code != 200 || bytes.Contains([]byte(rec.Header().Get("Server-Timing")), []byte("odt;")) || !bytes.Contains([]byte(rec.Header().Get("Server-Timing")), []byte("pdf;")) {
+		t.Fatalf("unexpected /convert/pdf Server-Timing: %d %q", rec.Code, rec.Header().Values("Server-Timing"))
+	}
+}

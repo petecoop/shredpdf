@@ -17,18 +17,29 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const MimeType = "application/vnd.oasis.opendocument.text"
 const MaxInput = 32 << 20
 const maxExpanded = 64 << 20
 
+var copyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32<<10)
+		return &b
+	},
+}
+
 type Template struct {
-	manifest []byte
-	cost     int
-	fields   map[string]*field
-	files    []*zip.File
-	parts    map[string]*node
+	manifest    []byte
+	inputSize   int
+	cost        int
+	fields      map[string]*field
+	files       []*zip.File
+	parts       map[string]*node
+	inspectOnce sync.Once
+	compact     Inspection
 }
 type Document []byte
 
@@ -64,14 +75,18 @@ func load(data []byte, compile bool, reg registry) (*Template, error) {
 	if len(data) > MaxInput {
 		return nil, fmt.Errorf("archive exceeds %d bytes", MaxInput)
 	}
-	z, err := zip.NewReader(bytes.NewReader(bytes.Clone(data)), int64(len(data)))
+	src := data
+	if compile {
+		src = bytes.Clone(data)
+	}
+	z, err := zip.NewReader(bytes.NewReader(src), int64(len(src)))
 	if err != nil {
 		return nil, err
 	}
 	if len(z.File) > 2048 {
 		return nil, fmt.Errorf("too many entries")
 	}
-	t := &Template{cost: len(data), fields: map[string]*field{}, files: z.File, parts: map[string]*node{}}
+	t := &Template{inputSize: len(data), cost: len(data), fields: map[string]*field{}, files: z.File, parts: map[string]*node{}}
 	seen := map[string]bool{}
 	left := int64(maxExpanded)
 	for _, f := range z.File {
@@ -190,11 +205,14 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (Document,
 	}
 	m = t.defaults(m)
 	if strict {
-		if err := t.InspectWithOptions(InspectOptions{}).Schema.validate(m, "$"); err != nil {
+		if err := t.compactInspect().Schema.validate(m, "$"); err != nil {
 			return nil, err
 		}
 	}
 	var buf bytes.Buffer
+	if t.inputSize > 0 {
+		buf.Grow(t.inputSize)
+	}
 	z := zip.NewWriter(&buf)
 	w, err := z.CreateRaw(&zip.FileHeader{Name: "mimetype", Method: zip.Store, CRC32: crc32.ChecksumIEEE([]byte(MimeType)), CompressedSize64: uint64(len(MimeType)), UncompressedSize64: uint64(len(MimeType))})
 	if err != nil {
@@ -204,7 +222,12 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (Document,
 		return nil, err
 	}
 	r := renderer{strict: strict, ctx: ctx, left: maxExpanded, steps: 2000000}
-	scratch := make([]byte, 32<<10)
+	var scratchPtr *[]byte
+	defer func() {
+		if scratchPtr != nil {
+			copyBufPool.Put(scratchPtr)
+		}
+	}()
 	for _, f := range t.files {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -218,7 +241,7 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (Document,
 				return nil, err
 			}
 			r.w = w
-			if err = r.write(string(t.manifest)); err != nil {
+			if err = r.writeBytes(t.manifest); err != nil {
 				return nil, err
 			}
 			continue
@@ -247,6 +270,9 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (Document,
 				}
 				continue
 			}
+			if scratchPtr == nil {
+				scratchPtr = copyBufPool.Get().(*[]byte)
+			}
 			raw, err := f.OpenRaw()
 			if err != nil {
 				return nil, err
@@ -256,7 +282,7 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (Document,
 			if err != nil {
 				return nil, err
 			}
-			if _, err = io.CopyBuffer(dest, raw, scratch); err != nil {
+			if _, err = io.CopyBuffer(dest, raw, *scratchPtr); err != nil {
 				return nil, err
 			}
 		}
@@ -274,6 +300,7 @@ type renderer struct {
 	strict                  bool
 	ctx                     context.Context
 	w                       io.Writer
+	escBuf                  bytes.Buffer
 	left, steps, iterations int
 }
 
@@ -288,9 +315,22 @@ func (r *renderer) write(s string) error {
 	_, err := io.WriteString(r.w, s)
 	return err
 }
+func (r *renderer) writeBytes(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	r.left -= len(b)
+	if r.left < 0 {
+		return fmt.Errorf("output too large")
+	}
+	_, err := r.w.Write(b)
+	return err
+}
 func (r *renderer) render(n *node, s *scope) error {
-	if err := r.ctx.Err(); err != nil {
-		return err
+	if r.steps&255 == 0 {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
 	}
 	r.steps--
 	if r.steps < 0 {
@@ -355,11 +395,11 @@ func (r *renderer) render(n *node, s *scope) error {
 				if str == "" {
 					return nil
 				}
-				png, err := codePNG(n.kind, str)
+				png, w, h, err := codePNG(n.kind, str)
 				if err != nil {
 					return fmt.Errorf("%s: %w", n.loc, err)
 				}
-				return r.image(n, png)
+				return r.writeImage(n, png, w, h)
 			}
 			if n.kind == "image" {
 				return r.image(n, str)
@@ -375,20 +415,40 @@ func (r *renderer) render(n *node, s *scope) error {
 	return r.write(n.end)
 }
 
+func (r *renderer) writeEscaped(s string) error {
+	safe := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c >= 0x7f || c == '<' || c == '>' || c == '&' || c == '\'' || c == '"' {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return r.write(s)
+	}
+	r.escBuf.Reset()
+	xml.EscapeText(&r.escBuf, []byte(s))
+	return r.writeBytes(r.escBuf.Bytes())
+}
+
 func (r *renderer) text(s string) error {
 	if len(s) > r.left {
 		return fmt.Errorf("output too large")
 	}
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	for len(s) > 0 {
-		i := strings.IndexAny(s, "\n\r\t ")
-		if i < 0 {
-			i = len(s)
+		// Find the next control whitespace (\n, \r, \t) or run of 2+ spaces.
+		i := len(s)
+		for j := 0; j < len(s); j++ {
+			c := s[j]
+			if c == '\n' || c == '\r' || c == '\t' || (c == ' ' && j+1 < len(s) && s[j+1] == ' ') {
+				i = j
+				break
+			}
 		}
 		if i > 0 {
-			var b strings.Builder
-			xml.EscapeText(&b, []byte(s[:i]))
-			if err := r.write(b.String()); err != nil {
+			if err := r.writeEscaped(s[:i]); err != nil {
 				return err
 			}
 			s = s[i:]
@@ -401,13 +461,6 @@ func (r *renderer) text(s string) error {
 			tag = "tab"
 		case ' ':
 			count := len(s) - len(strings.TrimLeft(s, " "))
-			if count == 1 {
-				if err := r.write(" "); err != nil {
-					return err
-				}
-				s = s[1:]
-				continue
-			}
 			tag = "s"
 			attr = fmt.Sprintf(` text:c="%d"`, count)
 			s = s[count-1:]
@@ -433,25 +486,38 @@ func (r *renderer) image(n *node, s string) error {
 	if err != nil || !(bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) || bytes.HasPrefix(b, []byte{255, 216, 255})) {
 		return fmt.Errorf("%s: expected base64 PNG or JPEG", n.loc)
 	}
+	var pxW, pxH int
+	if n.width == "" || n.height == "" {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return fmt.Errorf("%s: invalid image dimensions", n.loc)
+		}
+		pxW, pxH = cfg.Width, cfg.Height
+	}
+	return r.writeImage(n, s, pxW, pxH)
+}
+func (r *renderer) writeImage(n *node, s string, pxW, pxH int) error {
 	width, height := n.width, n.height
 	if width == "" && height == "" {
 		width = "4cm"
 	}
 	if width == "" || height == "" {
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-			return fmt.Errorf("%s: invalid image dimensions", n.loc)
-		}
 		scale := func(size string, num, den int) string {
 			unit := size[len(size)-2:]
 			v, _ := strconv.ParseFloat(size[:len(size)-2], 64)
 			return fmt.Sprintf("%.4f%s", v*float64(num)/float64(den), unit)
 		}
 		if width == "" {
-			width = scale(height, cfg.Width, cfg.Height)
+			width = scale(height, pxW, pxH)
 		} else {
-			height = scale(width, cfg.Height, cfg.Width)
+			height = scale(width, pxH, pxW)
 		}
 	}
-	return r.write(`<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="` + textNS + `" text:anchor-type="as-char" svg:width="` + width + `" svg:height="` + height + `"><draw:image><office:binary-data>` + s + `</office:binary-data></draw:image></draw:frame>`)
+	if err := r.write(`<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="` + textNS + `" text:anchor-type="as-char" svg:width="` + width + `" svg:height="` + height + `"><draw:image><office:binary-data>`); err != nil {
+		return err
+	}
+	if err := r.write(s); err != nil {
+		return err
+	}
+	return r.write(`</office:binary-data></draw:image></draw:frame>`)
 }

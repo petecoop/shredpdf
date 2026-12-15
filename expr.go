@@ -52,8 +52,10 @@ var filters = map[string]int{
 // Trailing arguments a built-in filter may omit.
 var optionalArgs = map[string]int{"currency": 1, "date": 1, "round": 1, "percent": 1, "sort": 1}
 
+var unquoter = strings.NewReplacer("\\'", "'", "\\\"", "\"", "\\\\", "\\")
+
 func unquote(t string) string {
-	return strings.NewReplacer("\\'", "'", "\\\"", "\"", "\\\\", "\\").Replace(t[1 : len(t)-1])
+	return unquoter.Replace(t[1 : len(t)-1])
 }
 func parse(s string) (*expr, error) {
 	return registry{}.parse(s)
@@ -287,21 +289,7 @@ func (e *expr) evaluate(s *scope, required bool) (any, error) {
 			}
 			return result, nil
 		}
-		switch e.name {
-		case "trim", "replace", "round", "percent", "sort", "group_by", "first", "last":
-			return extraFilter(e.name, args)
-		case "number", "join", "sum", "where":
-			return collection(e.name, args[0], args[1:])
-		case "currency":
-			return formatCurrency(args[0], args[1:])
-		case "date":
-			return formatDate(args[0], args[1:])
-		}
-		var param any
-		if len(args) > 1 {
-			param = args[1]
-		}
-		return filter(e.name, args[0], param)
+		return applyFilter(e.name, args)
 	}
 	a, err := e.args[0].eval(s)
 	if err != nil {
@@ -399,27 +387,18 @@ func (e *expr) evaluate(s *scope, required bool) (any, error) {
 	}
 	return n, nil
 }
-func filter(name string, a, b any) (any, error) {
-	if name == "length" {
-		if items, ok := a.([]any); ok {
-			return float64(len(items)), nil
+func normalize(data any) (map[string]any, error) {
+	if data == nil {
+		return nil, nil
+	}
+	if m, ok := data.(map[string]any); ok {
+		if m == nil {
+			return nil, nil
+		}
+		if cloned, ok := cloneJSONMap(m, 0); ok {
+			return cloned, nil
 		}
 	}
-	v, err := scalar(a)
-	if err != nil {
-		return nil, err
-	}
-	switch name {
-	case "length":
-		return float64(len([]rune(v))), nil
-	case "upper":
-		return strings.ToUpper(v), nil
-	case "lower":
-		return strings.ToLower(v), nil
-	}
-	return nil, fmt.Errorf("unknown filter %s", name)
-}
-func normalize(data any) (map[string]any, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
@@ -427,4 +406,54 @@ func normalize(data any) (map[string]any, error) {
 	var m map[string]any
 	err = json.Unmarshal(raw, &m)
 	return m, err
+}
+
+func cloneJSONMap(m map[string]any, depth int) (map[string]any, bool) {
+	if depth > 64 {
+		return nil, false
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		cv, ok := cloneJSONValue(v, depth+1)
+		if !ok {
+			return nil, false
+		}
+		out[k] = cv
+	}
+	return out, true
+}
+
+func cloneJSONValue(v any, depth int) (any, bool) {
+	switch x := v.(type) {
+	case nil, bool, string:
+		return x, true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, false
+		}
+		return x, true
+	case map[string]any:
+		if x == nil {
+			return nil, true
+		}
+		return cloneJSONMap(x, depth)
+	case []any:
+		if x == nil {
+			return nil, true
+		}
+		if depth > 64 {
+			return nil, false
+		}
+		out := make([]any, len(x))
+		for i, item := range x {
+			cv, ok := cloneJSONValue(item, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[i] = cv
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }

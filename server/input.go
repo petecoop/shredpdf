@@ -35,6 +35,9 @@ func (h *handler) readInput(r *http.Request) (requestInput, error) {
 			return in, errors.New("template uploads disabled")
 		}
 		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			if r.MultipartForm != nil {
+				r.MultipartForm.RemoveAll()
+			}
 			return in, err
 		}
 		defer r.MultipartForm.RemoveAll()

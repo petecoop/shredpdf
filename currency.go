@@ -11,15 +11,21 @@ import (
 
 // Formatters are immutable once built, so one per locale is shared across renders.
 var currencyFormatters = map[string]*currency.Formatter{}
-var formatterMu sync.Mutex
+var formatterMu sync.RWMutex
 
 func currencyFormatter(locale string) *currency.Formatter {
-	formatterMu.Lock()
-	defer formatterMu.Unlock()
-	if f := currencyFormatters[locale]; f != nil {
+	formatterMu.RLock()
+	f := currencyFormatters[locale]
+	formatterMu.RUnlock()
+	if f != nil {
 		return f
 	}
-	f := currency.NewFormatter(currency.NewLocale(locale))
+	formatterMu.Lock()
+	defer formatterMu.Unlock()
+	if f = currencyFormatters[locale]; f != nil {
+		return f
+	}
+	f = currency.NewFormatter(currency.NewLocale(locale))
 	if len(currencyFormatters) < 128 {
 		currencyFormatters[strings.Clone(locale)] = f
 	}

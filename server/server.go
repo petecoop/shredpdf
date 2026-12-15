@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,9 @@ import (
 const (
 	DefaultMaxConcurrent = 8
 	DefaultQueueTimeout  = 30 * time.Second
+	maxCachedTemplates   = 8
+	maxCachedInputSize   = 2 << 20
+	maxCachedCost        = 8 << 20
 )
 
 // Options configures one handler. Configure the engine before serving requests.
@@ -120,27 +124,140 @@ func send(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
+func (h *handler) touchLocked(key [32]byte) {
+	if idx := slices.Index(h.order, key); idx >= 0 && idx < len(h.order)-1 {
+		copy(h.order[idx:], h.order[idx+1:])
+		h.order[len(h.order)-1] = key
+	}
+}
+
 func (h *handler) compile(b []byte) (*shredpdf.Template, error) {
 	key := sha256.Sum256(b)
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if t := h.cache[key]; t != nil {
+		h.touchLocked(key)
+		h.mu.Unlock()
 		return t, nil
 	}
+	h.mu.Unlock()
+
 	t, err := h.engine.Compile(b)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) <= 2<<20 && t.CacheCost() <= 8<<20 {
-		if len(h.order) >= 8 {
+	if len(b) <= maxCachedInputSize && t.CacheCost() <= maxCachedCost {
+		h.mu.Lock()
+		if existing := h.cache[key]; existing != nil {
+			h.touchLocked(key)
+			h.mu.Unlock()
+			return existing, nil
+		}
+		if len(h.order) >= maxCachedTemplates {
 			delete(h.cache, h.order[0])
-			h.order = h.order[1:]
+			copy(h.order, h.order[1:])
+			h.order[len(h.order)-1] = key
+		} else {
+			h.order = append(h.order, key)
 		}
 		h.cache[key] = t
-		h.order = append(h.order, key)
+		h.mu.Unlock()
 	}
 	return t, nil
 }
+
+// acquireSlot waits for a request concurrency slot while keeping queued
+// uploads out of the parser. It returns false when the request was aborted
+// or timed out (writing 503 on timeout).
+func (h *handler) acquireSlot(r *http.Request, fail func(int, error)) bool {
+	select {
+	case h.slots <- struct{}{}:
+	default:
+		timer := time.NewTimer(h.queueTimeout)
+		select {
+		case h.slots <- struct{}{}:
+			timer.Stop()
+		case <-r.Context().Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+			fail(http.StatusServiceUnavailable, errors.New("request queue timeout"))
+			return false
+		}
+	}
+	if r.Context().Err() != nil {
+		<-h.slots
+		return false
+	}
+	return true
+}
+
+func parseData(raw json.RawMessage) (map[string]any, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	if data == nil {
+		return nil, errors.New("data must be a JSON object")
+	}
+	return data, nil
+}
+
+func (h *handler) parseStrict(r *http.Request) (bool, error) {
+	strict := h.strict
+	if r.URL.Query().Has("strict") {
+		requested, err := strconv.ParseBool(r.URL.Query().Get("strict"))
+		if err != nil {
+			return false, errors.New("invalid strict option")
+		}
+		strict = strict || requested
+	}
+	return strict, nil
+}
+
+func (h *handler) handleInspect(w http.ResponseWriter, r *http.Request, t *shredpdf.Template, fail func(int, error)) {
+	q := r.URL.Query()
+	opts := shredpdf.InspectOptions{AST: q.Get("ast") == "1"}
+	if q.Has("verbose") {
+		var err error
+		opts.Verbose, err = strconv.ParseBool(q.Get("verbose"))
+		if err != nil {
+			fail(400, errors.New("invalid verbose option"))
+			return
+		}
+	}
+	send(w, 200, t.InspectWithOptions(opts))
+}
+
+func (h *handler) handleValidate(w http.ResponseWriter, in requestInput, t *shredpdf.Template, data map[string]any, strict bool, render func() (shredpdf.Document, error), fail func(int, error)) {
+	if raw := in.schema; len(raw) > 0 {
+		var schema shredpdf.Schema
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			fail(400, err)
+			return
+		}
+		if err := t.ValidateSchema(&schema); err != nil {
+			fail(422, err)
+			return
+		}
+	}
+	if len(in.data) > 0 {
+		var err error
+		if strict {
+			_, err = render()
+		} else {
+			err = t.Validate(data)
+		}
+		if err != nil {
+			fail(422, err)
+			return
+		}
+	}
+	send(w, 200, map[string]bool{"valid": true})
+}
+
 func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 	legacy := r.URL.Path == "/"
 	fail := func(status int, err error) {
@@ -152,26 +269,11 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		}
 		send(w, status, map[string]string{"error": err.Error()})
 	}
-	// Keep queued uploads out of the parser until a slot is available.
-	select {
-	case h.slots <- struct{}{}:
-	default:
-		timer := time.NewTimer(h.queueTimeout)
-		select {
-		case h.slots <- struct{}{}:
-			timer.Stop()
-		case <-r.Context().Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-			fail(http.StatusServiceUnavailable, errors.New("request queue timeout"))
-			return
-		}
-	}
-	defer func() { <-h.slots }()
-	if r.Context().Err() != nil {
+	if !h.acquireSlot(r, fail) {
 		return
 	}
+	defer func() { <-h.slots }()
+
 	r.Body = http.MaxBytesReader(w, r.Body, shredpdf.MaxInput+(10<<20))
 	in, err := h.readInput(r)
 	if err != nil {
@@ -190,36 +292,18 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/templates/inspect" {
-		q := r.URL.Query()
-		opts := shredpdf.InspectOptions{AST: q.Get("ast") == "1"}
-		if q.Has("verbose") {
-			opts.Verbose, err = strconv.ParseBool(q.Get("verbose"))
-			if err != nil {
-				fail(400, errors.New("invalid verbose option"))
-				return
-			}
-		}
-		send(w, 200, t.InspectWithOptions(opts))
+		h.handleInspect(w, r, t, fail)
 		return
 	}
-	var data map[string]any
-	if raw := in.data; len(raw) > 0 {
-		if err = json.Unmarshal(raw, &data); err != nil || data == nil {
-			if err == nil {
-				err = fmt.Errorf("data must be a JSON object")
-			}
-			fail(400, err)
-			return
-		}
+	data, err := parseData(in.data)
+	if err != nil {
+		fail(400, err)
+		return
 	}
-	strict := h.strict
-	if r.URL.Query().Has("strict") {
-		requested, parseErr := strconv.ParseBool(r.URL.Query().Get("strict"))
-		if parseErr != nil {
-			fail(400, fmt.Errorf("invalid strict option"))
-			return
-		}
-		strict = strict || requested
+	strict, err := h.parseStrict(r)
+	if err != nil {
+		fail(400, err)
+		return
 	}
 	render := func() (shredpdf.Document, error) {
 		ctx, cancel := context.WithTimeout(r.Context(), h.renderTimeout)
@@ -230,54 +314,37 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		return t.RenderContext(ctx, data)
 	}
 	if r.URL.Path == "/templates/validate" {
-		if raw := in.schema; len(raw) > 0 {
-			var schema shredpdf.Schema
-			if err = json.Unmarshal(raw, &schema); err != nil {
-				fail(400, err)
-				return
-			}
-			if err = t.ValidateSchema(&schema); err != nil {
-				fail(422, err)
-				return
-			}
-		}
-		if len(in.data) > 0 {
-			if strict {
-				_, err = render()
-			} else {
-				err = t.Validate(data)
-			}
-		}
-		if err != nil {
-			fail(422, err)
-			return
-		}
-		send(w, 200, map[string]bool{"valid": true})
+		h.handleValidate(w, in, t, data, strict, render, fail)
 		return
 	}
-	started := time.Now()
+	needsPDF := r.URL.Path != "/render/odt"
+	if needsPDF && h.converter == nil {
+		fail(503, errors.New("PDF conversion disabled"))
+		return
+	}
+	var timings []string
 	if r.URL.Path != "/convert/pdf" {
+		started := time.Now()
 		b, err = render()
 		if err != nil {
 			fail(422, err)
 			return
 		}
+		timings = append(timings, fmt.Sprintf("odt;dur=%.2f", float64(time.Since(started))/float64(time.Millisecond)))
 	}
-	w.Header().Set("Server-Timing", fmt.Sprintf("odt;dur=%.2f", float64(time.Since(started))/1e6))
 	contentType := shredpdf.MimeType
-	if r.URL.Path != "/render/odt" {
-		if h.converter == nil {
-			fail(503, fmt.Errorf("PDF conversion disabled"))
-			return
-		}
-		started = time.Now()
+	if needsPDF {
+		started := time.Now()
 		b, err = h.converter.Convert(r.Context(), b)
 		if err != nil {
 			fail(502, err)
 			return
 		}
-		w.Header().Add("Server-Timing", fmt.Sprintf("pdf;dur=%.2f", float64(time.Since(started))/1e6))
+		timings = append(timings, fmt.Sprintf("pdf;dur=%.2f", float64(time.Since(started))/float64(time.Millisecond)))
 		contentType = "application/pdf"
+	}
+	for _, timing := range timings {
+		w.Header().Add("Server-Timing", timing)
 	}
 	if legacy {
 		name := strings.TrimSuffix(r.URL.Query().Get("template"), ".odt")

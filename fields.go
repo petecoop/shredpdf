@@ -31,7 +31,10 @@ func parseField(arg string) (*field, error) {
 			return nil, fmt.Errorf("invalid field options near %.40q", rest)
 		}
 		rest = rest[len(a[0]):]
-		v := strings.Trim(a[2], "\"'")
+		v := a[2]
+		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
 		switch a[1] {
 		case "label":
 			f.label = v

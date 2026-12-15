@@ -258,3 +258,50 @@ func TestOptionalSignature(t *testing.T) {
 		}
 	}
 }
+
+func TestTextWhitespaceAndEscaping(t *testing.T) {
+	tmpl := fixture(t, `<t:p>{{ text }}</t:p>`)
+	input := "Hello world  double   triple\t<a & 'b'>\r\nline2\rline3"
+	d, err := tmpl.Render(map[string]any{"text": input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := extract(t, d, "content.xml")
+	for _, want := range []string{
+		"Hello world",
+		`text:c="2"`,
+		`text:c="3"`,
+		`<text:tab `,
+		`&lt;a &amp; &#39;b&#39;&gt;`,
+		`<text:line-break `,
+		"line2",
+		"line3",
+	} {
+		if !strings.Contains(b, want) {
+			t.Fatalf("missing %q in %s", want, b)
+		}
+	}
+}
+
+func TestNormalizeDoesNotMutateCallerMap(t *testing.T) {
+	tmpl := fixture(t, `<t:p>{% field customer.tier default="standard" %}</t:p><t:p>{{ customer.name }} {{ customer.tier }}</t:p>`)
+	customer := map[string]any{"name": "Ada"}
+	input := map[string]any{"customer": customer}
+	d, err := tmpl.RenderStrict(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := extract(t, d, "content.xml"); !strings.Contains(b, "Ada standard") {
+		t.Fatal(b)
+	}
+	if _, mutated := customer["tier"]; mutated {
+		t.Fatal("Render mutated caller input map")
+	}
+}
+
+func TestFieldLabelInnerQuotes(t *testing.T) {
+	tmpl := fixture(t, `<t:p>{% field title label="'Quoted'" %}</t:p><t:p>{{ title }}</t:p>`)
+	if got := tmpl.Inspect().Schema.Properties["title"].Title; got != "'Quoted'" {
+		t.Fatalf("got label %q, want %q", got, "'Quoted'")
+	}
+}

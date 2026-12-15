@@ -45,3 +45,12 @@ func TestInvalidQueueOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestOutputOverwriteRejected(t *testing.T) {
+	if err := run(context.Background(), []string{"render", "../../testdata/basic-template.odt", "--output", "../../testdata/basic-template.odt"}); err == nil {
+		t.Fatal("accepted overwriting input")
+	}
+	if err := run(context.Background(), []string{"convert", "../../testdata/basic-template.odt", "--output", filepath.Join(t.TempDir(), "out.odt")}); err == nil {
+		t.Fatal("convert accepted .odt output")
+	}
+}

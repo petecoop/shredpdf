@@ -1,23 +1,42 @@
 package shredpdf
 
 import (
-	"cmp"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
-func extraFilter(name string, args []any) (any, error) {
+func applyFilter(name string, args []any) (any, error) {
 	a := args[0]
 	switch name {
-	case "trim", "replace":
+	case "currency":
+		return formatCurrency(a, args[1:])
+	case "date":
+		return formatDate(a, args[1:])
+	case "first", "last", "join", "sum", "where", "group_by", "sort":
+		return collectionFilter(name, a, args[1:])
+	case "length":
+		if items, ok := a.([]any); ok {
+			return float64(len(items)), nil
+		}
+		v, err := scalar(a)
+		if err != nil {
+			return nil, err
+		}
+		return float64(utf8.RuneCountInString(v)), nil
+	case "upper", "lower", "trim", "replace":
 		s, err := scalar(a)
 		if err != nil {
 			return nil, err
 		}
-		if name == "trim" {
+		switch name {
+		case "upper":
+			return strings.ToUpper(s), nil
+		case "lower":
+			return strings.ToLower(s), nil
+		case "trim":
 			return strings.TrimSpace(s), nil
 		}
 		old, ok := args[1].(string)
@@ -29,6 +48,13 @@ func extraFilter(name string, args []any) (any, error) {
 			return nil, fmt.Errorf("replace result too large")
 		}
 		return strings.ReplaceAll(s, old, replacement), nil
+	case "number":
+		n, ok := a.(float64)
+		d, dok := args[1].(float64)
+		if !ok || !dok || d < 0 || d > 15 || d != math.Trunc(d) {
+			return nil, fmt.Errorf("number expects a numeric value and 0–15 decimal places")
+		}
+		return strconv.FormatFloat(n, 'f', int(d), 64), nil
 	case "round", "percent":
 		n, ok := a.(float64)
 		places := 0.0
@@ -51,71 +77,5 @@ func extraFilter(name string, args []any) (any, error) {
 		}
 		return math.Round(n*scale) / scale, nil
 	}
-	list, ok := a.([]any)
-	if !ok && a != nil {
-		return nil, fmt.Errorf("%s expects an array", name)
-	}
-	if name == "first" || name == "last" {
-		if len(list) == 0 {
-			return nil, nil
-		}
-		if name == "first" {
-			return list[0], nil
-		}
-		return list[len(list)-1], nil
-	}
-	var keys []string
-	if len(args) > 1 {
-		key, ok := args[1].(string)
-		if !ok || key == "" {
-			return nil, fmt.Errorf("%s expects a property name", name)
-		}
-		keys = strings.Split(key, ".")
-	}
-	if name == "group_by" {
-		groups := []any{}
-		byKey := map[any]map[string]any{}
-		for _, item := range list {
-			k := lookup(item, keys)
-			if _, err := scalar(k); err != nil {
-				return nil, err
-			}
-			g := byKey[k]
-			if g == nil {
-				g = map[string]any{"key": k, "items": []any{}}
-				byKey[k] = g
-				groups = append(groups, g)
-			}
-			g["items"] = append(g["items"].([]any), item)
-		}
-		return groups, nil
-	}
-	// Sort a copy so later expressions see the original order.
-	out := slices.Clone(list)
-	numeric := false
-	for i, v := range out {
-		key := lookup(v, keys)
-		_, number := key.(float64)
-		_, text := key.(string)
-		if (!number && !text) || (i > 0 && numeric != number) {
-			return nil, fmt.Errorf("sort expects all numbers or all strings")
-		}
-		numeric = number
-	}
-	slices.SortStableFunc(out, func(a, b any) int {
-		x, y := lookup(a, keys), lookup(b, keys)
-		if numeric {
-			return cmp.Compare(x.(float64), y.(float64))
-		}
-		return strings.Compare(x.(string), y.(string))
-	})
-	return out, nil
-}
-
-func lookup(item any, keys []string) any {
-	for _, k := range keys {
-		m, _ := item.(map[string]any)
-		item = m[k]
-	}
-	return item
+	return nil, fmt.Errorf("unknown filter %s", name)
 }

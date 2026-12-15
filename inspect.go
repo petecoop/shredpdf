@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -51,6 +50,14 @@ type inspector struct {
 	Inspection
 	vars    map[string]*Variable
 	aliases map[string]alias
+}
+
+// compactInspect caches a read-only compact inspection for internal validation.
+func (t *Template) compactInspect() Inspection {
+	t.inspectOnce.Do(func() {
+		t.compact = t.InspectWithOptions(InspectOptions{})
+	})
+	return t.compact
 }
 
 // Inspect returns the full variable report, including source locations.
@@ -193,10 +200,8 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 		declaration := i.fields[prefix]
 		optional := declaration != nil && declaration.required != nil && !*declaration.required
 		if required && j >= start && !optional {
-			pos := sort.SearchStrings(s.Required, k)
-			if pos == len(s.Required) || s.Required[pos] != k {
-				s.Required = append(s.Required, k)
-				sort.Strings(s.Required)
+			if pos, found := slices.BinarySearch(s.Required, k); !found {
+				s.Required = slices.Insert(s.Required, pos, k)
 			}
 		}
 		s = s.Properties[k]
@@ -359,7 +364,7 @@ func (t *Template) Validate(data any) error {
 	if err != nil {
 		return err
 	}
-	return t.InspectWithOptions(InspectOptions{}).Schema.validate(t.defaults(m), "$")
+	return t.compactInspect().Schema.validate(t.defaults(m), "$")
 }
 func (s *Schema) validate(data any, path string) error {
 	ok := true
@@ -418,7 +423,7 @@ func (s *Schema) validate(data any, path string) error {
 // ValidateSchema checks the template's referenced paths against an application's
 // available fields. It accepts the same object/array subset emitted by Inspect.
 func (t *Template) ValidateSchema(available *Schema) error {
-	for _, v := range t.InspectWithOptions(InspectOptions{}).Variables {
+	for _, v := range t.compactInspect().Variables {
 		s := available
 		for _, part := range schemaSteps(v.Path) {
 			if s == nil {

@@ -117,7 +117,8 @@ func datePattern(d time.Time, pattern string, t golocales.Translator) (string, e
 		case c == 'Q' && n <= 2:
 			pad((int(d.Month())+2)/3, n)
 		case c == 'Q' && n == 3:
-			b.WriteString("Q" + strconv.Itoa((int(d.Month())+2)/3))
+			b.WriteByte('Q')
+			b.WriteByte(byte('0' + (int(d.Month())+2)/3))
 		case (c == 'M' || c == 'L') && n <= 2:
 			pad(int(d.Month()), n)
 		case (c == 'M' || c == 'L') && n == 3:
@@ -151,7 +152,13 @@ func datePattern(d time.Time, pattern string, t golocales.Translator) (string, e
 		case c == 's' && n <= 2:
 			pad(d.Second(), n)
 		case c == 'S' && n <= 9:
-			b.WriteString(fmt.Sprintf("%09d", d.Nanosecond())[:n])
+			var frac [9]byte
+			ns := d.Nanosecond()
+			for j := 8; j >= 0; j-- {
+				frac[j] = byte('0' + ns%10)
+				ns /= 10
+			}
+			b.Write(frac[:n])
 		case c == 'z' && n <= 3:
 			b.WriteString(d.Format("MST"))
 		case c == 'Z' && n <= 3:

@@ -94,7 +94,7 @@ func (c *compiler) expand(n *node) error {
 		c.budget.left -= len(source) + 1
 		var b strings.Builder
 		b.WriteString(`<root xmlns:text="` + textNS + `">`)
-		for _, line := range strings.Split(strings.TrimSuffix(strings.ReplaceAll(source, "\r\n", "\n"), "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSuffix(strings.ReplaceAll(source, "\r\n", "\n"), "\n"), "\n") {
 			b.WriteString("<text:p xmlns:text=\"" + textNS + "\">")
 			xml.EscapeText(&b, []byte(line))
 			b.WriteString("</text:p>")
