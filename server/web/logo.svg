@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="30" height="34" viewBox="0 0 30 34" fill="none"><path fill="#176354" d="M2 0h17l9 9v25H2z"/><path fill="#96d7b2" d="M19 0v9h9z"/><path stroke="white" stroke-width="2" d="M8 16h14M8 21h14M8 26h8"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="30" height="34" viewBox="7 2 50 60" fill="none">
+  <title>ShredPDF</title>
+  <path fill="#176354" d="M9 40V10Q9 4 15 4H49Q55 4 55 10V21L36 30L37 23Z"/>
+  <path fill="#96d7b2" d="M9 45L31 31L30 38L55 26V54Q55 60 49 60H15Q9 60 9 54Z"/>
+  <path stroke="white" stroke-width="4" d="M18 14H45M18 22H30"/>
+  <path stroke="#176354" stroke-width="4" d="M34 50H46"/>
+</svg>
