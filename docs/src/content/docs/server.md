@@ -53,7 +53,7 @@ The image runs `serve --addr :8080 --templates /templates --docs` by default. A 
 | `--max-concurrent` | `8` | Maximum number of document requests processed at once. Must be positive. |
 | `--queue-timeout` | `30s` | Maximum wait for a request slot. Must be positive. |
 | `--render-timeout` | `30s` | Time allowed for ODT rendering, separate from PDF conversion. |
-| `--includes` | none | Folder of `.txt` [shared fragments](/control-flow/#include-shared-wording) |
+| `--includes` | none | Folder of `.txt` [shared fragments](/extensions/#include-shared-wording) |
 | `--log-format` | `text` | Request log format, `text` or `json`, written to stderr |
 
 See [request queue](#request-queue) and [PDF pool options](#pool-options) for how these limits interact.
@@ -94,13 +94,13 @@ With `--templates`, a search box in the header lists the folder. Press <kbd>/</k
 
 ### Sample data
 
-Add `--samples` with a folder of JSON files to open each template with example data instead of empty fields. A file is used when its name matches the template, so `invoice.json` goes with `invoice.odt`. Each file must hold a JSON object, like the data you send to `/render/pdf`.
+Add `--samples` with a folder of JSON files to open each template with example data instead of generated data. A file is used when its name matches the template, so `invoice.json` goes with `invoice.odt`. Each file must hold a JSON object, like the data you send to `/render/pdf`.
 
 ```sh
 shredpdf serve --playground --templates ./templates --samples ./samples
 ```
 
-Templates with a sample show **sample** in the search list. Choose a template again to reload its sample and discard your edits. Like the templates, sample files are read on each request, so you can edit them without restarting the server. Templates without a sample open with empty fields as before.
+Templates with a sample show **sample** in the search list. Choose a template again to reload its sample and discard your edits. Like the templates, sample files are read on each request, so you can edit them without restarting the server. For uploads and templates without a sample, the playground generates editable data from the inferred schema.
 
 Once a template is open:
 
@@ -154,3 +154,11 @@ Templates can't run code, and the workers disable macros and document updates. S
 - No network egress
 - No sensitive mounts
 - Resource limits
+
+### Running a multi-tenant service
+
+Authenticate requests before they reach the handler. Authorise access to each named template and its data. Keep the playground off because it can list and download templates and samples. Disable raw conversion with `--no-convert`. Use `--no-uploads` if tenants only need approved templates.
+
+Leave `--includes` unset and use an engine without custom filters or functions for tenant uploads. Every registered fragment and callback is available to templates compiled by that engine. Separate tenants with different trust levels into isolated services with their own workers and temporary storage. Archive checks do not sanitise a document.
+
+Limit request bytes, concurrent jobs and request rates per tenant before parsing uploads. The handler caps bodies at 42 MiB. The [archive and render limits](/http/#limits) include 32 MiB per ODT and 100,000 total loop iterations. Expressions allow 256 tokens each and a render has a budget of two million steps. Set queue, render and conversion timeouts alongside container CPU, memory and disk limits. A render deadline does not cover compilation or interrupt a running callback.

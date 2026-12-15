@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/petecoop/shredpdf"
+	"github.com/petecoop/shredpdf/pdf"
 )
 
 const (
@@ -228,7 +229,15 @@ func (h *handler) handleInspect(w http.ResponseWriter, r *http.Request, t *shred
 			return
 		}
 	}
-	send(w, 200, t.InspectWithOptions(opts))
+	report := t.InspectWithOptions(opts)
+	if q.Get("sample") == "1" {
+		send(w, 200, struct {
+			shredpdf.Inspection
+			Sample map[string]any `json:"sample"`
+		}{report, report.Sample()})
+		return
+	}
+	send(w, 200, report)
 }
 
 func (h *handler) handleValidate(w http.ResponseWriter, in requestInput, t *shredpdf.Template, data map[string]any, strict bool, render func() (shredpdf.Document, error), fail func(int, error)) {
@@ -266,6 +275,11 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		}
 		if legacy && status == 422 {
 			status = 400
+		}
+		var issues shredpdf.ValidationErrors
+		if !legacy && errors.As(err, &issues) && len(issues) > 0 {
+			send(w, status, map[string]any{"error": issues[0].Error(), "errors": issues})
+			return
 		}
 		send(w, status, map[string]string{"error": err.Error()})
 	}
@@ -337,7 +351,14 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		b, err = h.converter.Convert(r.Context(), b)
 		if err != nil {
-			fail(502, err)
+			switch {
+			case errors.Is(err, pdf.ErrTimeout):
+				fail(504, err)
+			case errors.Is(err, pdf.ErrUnavailable):
+				fail(503, err)
+			default:
+				fail(502, err)
+			}
 			return
 		}
 		timings = append(timings, fmt.Sprintf("pdf;dur=%.2f", float64(time.Since(started))/float64(time.Millisecond)))

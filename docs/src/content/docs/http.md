@@ -62,11 +62,11 @@ Returns `200` with whether PDF export is available. `pdf` is `false` when the se
 
 ## GET /ready
 
-Returns `200` with `{"ready":true}` if PDF export is disabled or the pool has at least one warmed worker. Busy workers count as ready. Returns `503` with `{"ready":false}` while all workers are restarting. This is a pool state check and does not run a conversion.
+Returns `200` with `{"ready":true}` if PDF export is disabled or unavailable or the pool has at least one warmed worker. Busy workers count as ready. Returns `503` with `{"ready":false}` while all workers are restarting. This is a pool state check and does not run a conversion.
 
 ## POST /templates/inspect
 
-Lists the variables a template reads and builds a JSON Schema for its input. Any data you send is ignored.
+Lists the variables a template reads and builds a JSON Schema for its input. Any data you send is ignored. Add `sample=1` to include an editable `sample` object generated from the schema.
 
 ```sh
 curl -fsS -X POST 'http://127.0.0.1:18081/templates/inspect?template=invoice'
@@ -121,7 +121,17 @@ Add `ast=1` to also return the parsed template as `ast`. It's keyed by XML part,
 
 ## POST /templates/validate
 
-Checks that a template compiles. It also checks data or a schema against the template if you send them. Returns `200` with `{"valid": true}` on success, or `422` with the first problem found.
+Checks that a template compiles. It also checks data or a schema against the template if you send them. Returns `200` with `{"valid": true}` on success, or `422` on failure. Input schema failures include the first message in `error` and a list in `errors`. Strict render endpoints use the same format. Reports stop after 1,000 problems and append a notice at `$` if more were found.
+
+```json
+{
+  "error": "$.customer is required",
+  "errors": [
+    {"path": "$.customer", "message": "is required"},
+    {"path": "$.invoice.date", "message": "expected date"}
+  ]
+}
+```
 
 - **With no data or schema:** only checks that the template compiles.
 - **With data:** checks the data against the template's inferred schema, for example `{"error": "$.customer is required"}`.
@@ -188,9 +198,9 @@ Errors return JSON with an `error` message, such as `{"error": "template unavail
 | --- | --- |
 | `400` | Malformed request, missing or unknown template, both an upload and a template name, data that isn't a JSON object, or an upload over the size limit |
 | `422` | The template doesn't compile, validation failed, or rendering failed |
-| `504` | ODT rendering exceeded `--render-timeout` |
-| `502` | PDF conversion failed or timed out |
-| `503` | The [request queue](/server/#request-queue) timed out, PDF export is disabled, or `/ready` has no warmed PDF worker |
+| `504` | ODT rendering or PDF conversion exceeded its deadline |
+| `502` | Other PDF conversion failure |
+| `503` | The [request queue](/server/#request-queue) timed out, PDF export is disabled or unavailable, or `/ready` has no warmed PDF worker |
 
 ## Limits
 

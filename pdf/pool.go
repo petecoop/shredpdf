@@ -23,7 +23,22 @@ import (
 //go:embed Worker.java
 var bridge []byte
 
+// ErrUnavailable indicates a missing dependency, worker startup failure or closed pool.
+var ErrUnavailable = errors.New("PDF converter unavailable")
+
+// ErrTimeout also matches deadlines from the caller's context.
+var ErrTimeout = context.DeadlineExceeded
+
+func startupError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, ErrTimeout) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrUnavailable, err)
+}
+
 type Config struct {
+	Lazy                                 bool          // Start workers on demand instead of warming them in NewPool.
+	IdleTimeout                          time.Duration // Stop unused workers after this interval. Zero keeps them warm.
 	Workers                              int
 	RestartAfter                         int
 	Timeout                              time.Duration
@@ -32,11 +47,41 @@ type Config struct {
 type Pool struct {
 	ready  atomic.Int32
 	cfg    Config
-	free   chan *worker
+	free   chan *slot
 	ctx    context.Context
 	cancel context.CancelFunc
 	once   sync.Once
 }
+
+// A slot survives worker restarts. Only the owner of the slot may arm or
+// disarm its timer. Checkout waits for any ongoing idle cleanup to finish.
+type slot struct {
+	worker
+	timer   *time.Timer
+	stopped chan struct{}
+}
+
+func (s *slot) checkout() {
+	if s.timer != nil {
+		if !s.timer.Stop() {
+			<-s.stopped
+		}
+		s.timer = nil
+	}
+}
+
+func (p *Pool) release(s *slot) {
+	if p.cfg.IdleTimeout > 0 && s.dir != "" && p.ctx.Err() == nil {
+		s.stopped = make(chan struct{})
+		s.timer = time.AfterFunc(p.cfg.IdleTimeout, func() {
+			p.ready.Add(-1)
+			s.stop()
+			close(s.stopped)
+		})
+	}
+	p.free <- s
+}
+
 type worker struct {
 	dir          string
 	office, java *exec.Cmd
@@ -55,7 +100,7 @@ func defaults(c *Config) error {
 	if c.Timeout == 0 {
 		c.Timeout = 30 * time.Second
 	}
-	if c.Workers < 1 || c.Workers > 64 || c.Timeout < 0 || c.RestartAfter < 0 {
+	if c.Workers < 1 || c.Workers > 64 || c.IdleTimeout < 0 || c.Timeout < 0 || c.RestartAfter < 0 {
 		return errors.New("invalid pool configuration")
 	}
 	if c.Office == "" {
@@ -67,7 +112,7 @@ func defaults(c *Config) error {
 	for _, bin := range []*string{&c.Office, &c.Java} {
 		p, err := exec.LookPath(*bin)
 		if err != nil {
-			return err
+			return startupError(err)
 		}
 		*bin, err = filepath.Abs(p)
 		if err != nil {
@@ -82,7 +127,7 @@ func defaults(c *Config) error {
 			}
 		}
 		if c.Classpath == "" {
-			return errors.New("LibreOffice Java bindings missing: install libreoffice-java-common or set Classpath")
+			return startupError(errors.New("LibreOffice Java bindings missing: install libreoffice-java-common or set Classpath"))
 		}
 	}
 	if c.LibraryPath == "" {
@@ -94,15 +139,19 @@ func defaults(c *Config) error {
 	return nil
 }
 
-// NewPool prewarms all workers. The caller owns the pool and must call Close.
+// NewPool prewarms workers unless Lazy is set. ctx controls startup only.
+// The caller owns the pool and must call Close.
 func NewPool(ctx context.Context, c Config) (*Pool, error) {
 	if err := defaults(&c); err != nil {
 		return nil, err
 	}
 	life, cancel := context.WithCancel(context.Background())
-	p := &Pool{cfg: c, ctx: life, cancel: cancel, free: make(chan *worker, c.Workers)}
+	p := &Pool{cfg: c, ctx: life, cancel: cancel, free: make(chan *slot, c.Workers)}
 	for j := 0; j < c.Workers; j++ {
-		p.free <- &worker{}
+		p.free <- &slot{}
+	}
+	if c.Lazy {
+		return p, nil
 	}
 	for j := 0; j < c.Workers; j++ {
 		w := <-p.free
@@ -117,7 +166,13 @@ func NewPool(ctx context.Context, c Config) (*Pool, error) {
 		p.free <- w
 		if err != nil {
 			p.Close()
-			return nil, err
+			return nil, startupError(err)
+		}
+	}
+	// Start idle timers only after the entire pool has warmed.
+	if c.IdleTimeout > 0 {
+		for range c.Workers {
+			p.release(<-p.free)
 		}
 	}
 	return p, nil
@@ -206,35 +261,48 @@ func (p *Pool) Close() error {
 		p.cancel()
 		for j := 0; j < cap(p.free); j++ {
 			w := <-p.free
+			w.checkout()
 			w.stop()
 		}
 	})
 	return nil
 }
 func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error) {
+	if p.ctx.Err() != nil {
+		return nil, fmt.Errorf("%w: pool closed", ErrUnavailable)
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
 	defer cancel()
 	stop := context.AfterFunc(p.ctx, cancel)
 	defer stop()
-	var w *worker
+	var w *slot
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-p.ctx.Done():
-		return nil, errors.New("pool closed")
+		return nil, fmt.Errorf("%w: pool closed", ErrUnavailable)
 	case w = <-p.free:
+		w.checkout()
 	}
 	if p.ctx.Err() != nil {
 		p.free <- w
-		return nil, errors.New("pool closed")
+		return nil, fmt.Errorf("%w: pool closed", ErrUnavailable)
 	}
 	if err = ctx.Err(); err != nil {
-		p.free <- w
+		p.release(w)
 		return nil, err
+	}
+	if w.dir == "" {
+		if err = w.start(ctx, p.cfg); err != nil {
+			w.stop()
+			p.free <- w
+			return nil, startupError(err)
+		}
+		p.ready.Add(1)
 	}
 	defer func() {
 		if err == nil && w.jobs < p.cfg.RestartAfter {
-			p.free <- w
+			p.release(w)
 			return
 		}
 		// The slot remains checked out until the replacement is ready. Close drains all slots.
@@ -255,7 +323,7 @@ func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error
 				case <-time.After(time.Second):
 				}
 			}
-			p.free <- w
+			p.release(w)
 		}()
 	}()
 

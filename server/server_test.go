@@ -166,3 +166,41 @@ func TestPDFDisabledAndServerTiming(t *testing.T) {
 		t.Fatalf("unexpected /convert/pdf Server-Timing: %d %q", rec.Code, rec.Header().Values("Server-Timing"))
 	}
 }
+
+func TestInspectionSampleAndValidation(t *testing.T) {
+	h := NewHandler(Options{Templates: os.DirFS("../examples")})
+	for _, tc := range []struct {
+		path, body, match string
+		status            int
+	}{
+		{"/templates/inspect?template=invoice&sample=1", "", `"sample":{`, 200},
+		{"/templates/validate?template=invoice", "{}", `"errors":[{"path":"$.customer","message":"is required"},{"path":"$.invoice.date"`, 422},
+		{"/render/odt?template=invoice&strict=true", "{}", `"errors":[{"path":"$.customer","message":"is required"},{"path":"$.invoice.date"`, 422},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", tc.path, bytes.NewBufferString(tc.body)))
+		if w.Code != tc.status || !bytes.Contains(w.Body.Bytes(), []byte(tc.match)) {
+			t.Errorf("%s: %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+type failedConverter struct{ err error }
+
+func (f failedConverter) Convert(context.Context, []byte) ([]byte, error) { return nil, f.err }
+
+func TestConverterStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{pdf.ErrUnavailable, 503}, {context.DeadlineExceeded, 504}, {context.Canceled, 502},
+	} {
+		h := NewHandler(Options{Templates: os.DirFS("../examples"), Converter: failedConverter{tc.err}})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "/convert/pdf?template=invoice", nil))
+		if w.Code != tc.status {
+			t.Errorf("%v: got %d", tc.err, w.Code)
+		}
+	}
+}

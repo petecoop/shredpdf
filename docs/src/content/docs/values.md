@@ -15,9 +15,21 @@ Use double braces to output a value. A dot follows a path through nested objects
 {{ (line.quantity * line.price) | currency("GBP") }}
 ```
 
-A missing path renders as empty text. The null coalescing operator uses the fallback only for missing or null values. A zero, false or empty string is retained. The renderer escapes XML characters and preserves line breaks and tabs.
+A missing path printed on its own renders as empty text in non-strict mode. The null coalescing operator uses the fallback only for missing or null values. A zero, false or empty string is retained. The renderer escapes XML characters and preserves line breaks and tabs.
 
 Use numbers, quoted strings, true, false and null in expressions. Supported operators include `+ - * /`, numeric comparisons, `== !=`, `and or not` and `??`. Filters bind more tightly than arithmetic. Use parentheses to filter a calculated result. String comparisons are case-sensitive.
+
+### Missing values in filters
+
+Filters still run in non-strict mode. `date` needs a date string. `number`, `round`, `percent` and `currency` need a number. All five fail on missing or null input. Put a fallback **before** the filter or skip the expression when the value is absent.
+
+```text
+{{ amount | default(0) | currency("GBP") }}
+{{ (issued ?? "2000-01-01") | date("long") }}
+{% if issued %}{{ issued | date("long") }}{% endif %}
+```
+
+A fallback after `date` runs too late. Neither `default` nor `??` replaces an empty string or repairs a malformed date. Text filters treat missing input as empty text, `length` returns zero and collection filters treat it as an empty array.
 
 ## Format with filters
 
@@ -123,7 +135,7 @@ See [working with collections](/expressions/#working-with-collections) for an ex
 
 ## Declare a field
 
-Put each declaration in its own paragraph. Declarations disappear from rendered documents. Labels and types appear in the [playground](/server/#playground) and in inspection output.
+Put each declaration in its own paragraph. Declarations disappear from rendered documents. Labels and types appear in inspection output.
 
 ```text
 {% field customer.name type="text" label="Customer name" required=true %}

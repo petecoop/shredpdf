@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Schema is a JSON Schema subset. No type constraint means the type is unknown.
@@ -365,59 +364,6 @@ func (t *Template) Validate(data any) error {
 		return err
 	}
 	return t.compactInspect().Schema.validate(t.defaults(m), "$")
-}
-func (s *Schema) validate(data any, path string) error {
-	ok := true
-	switch s.Type {
-	case "object":
-		var obj map[string]any
-		obj, ok = data.(map[string]any)
-		if ok {
-			for _, key := range s.Required {
-				if v, present := obj[key]; !present || v == nil {
-					return fmt.Errorf("%s.%s is required", path, key)
-				}
-			}
-			for key, value := range obj {
-				if child := s.Properties[key]; child != nil {
-					if value == nil && !slices.Contains(s.Required, key) {
-						continue
-					}
-					if err := child.validate(value, path+"."+key); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	case "array":
-		var list []any
-		list, ok = data.([]any)
-		if ok && s.Items != nil {
-			for j, v := range list {
-				if err := s.Items.validate(v, fmt.Sprintf("%s[%d]", path, j)); err != nil {
-					return err
-				}
-			}
-		}
-	case "boolean":
-		_, ok = data.(bool)
-	case "number":
-		_, ok = data.(float64)
-	case "string":
-		var value string
-		value, ok = data.(string)
-		if ok && s.Format == "date" {
-			if _, err := time.Parse("2006-01-02", value); err != nil {
-				if _, err = time.Parse(time.RFC3339, value); err != nil {
-					return fmt.Errorf("%s: expected date", path)
-				}
-			}
-		}
-	}
-	if !ok {
-		return fmt.Errorf("%s: expected %s", path, s.Type)
-	}
-	return nil
 }
 
 // ValidateSchema checks the template's referenced paths against an application's

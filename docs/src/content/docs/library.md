@@ -50,25 +50,70 @@ Templates accept JSON-compatible maps and structs. Use JSON tags to match field 
 
 The schema supports object properties, arrays, required names and basic types. A variable such as `line.price` inside a loop over `invoice.items` appears as `invoice.items[].price`. Declare [fields](/values/#declare-a-field) explicitly when an expression gives too little information to infer a type.
 
-## PDF export
+### Inspection JSON and example data
 
-Create the pool when the application starts. Close it on shutdown. Pass it to the document's PDF method for each request.
+The compact report has a `variables` array and a `schema` object. Each variable has `path`, `type` and `required`, with optional `label` and `locations`. The schema uses `properties`, `items`, `required`, `type`, `format`, `title` and `default` when applicable. A missing schema type means unconstrained. Empty `warnings` and unrequested `ast` are omitted.
 
-```go
-import "github.com/petecoop/shredpdf/pdf"
+Treat the compact fields as the public interface and ignore unknown keys. There is no independently versioned storage format. Inference, ordering, diagnostics and AST details can change. Store the original template and library version with cached reports and regenerate them on upgrade.
 
-// Inside a function that returns ([]byte, error)
-pool, err := pdf.NewPool(ctx, pdf.Config{Workers: 2})
-if err != nil {
-    return nil, err
-}
-defer pool.Close()
-return doc.PDF(ctx, pool)
+`t.Inspect().Sample()` builds a fresh input map with declared defaults, optional fields and one example item per inferred item schema. A date starts at `2000-01-01`. Replace placeholders before use. Indexes, calculations and custom filters may need more data. The playground requests this data from the HTTP inspection endpoint with `?sample=1` when it needs initial field values.
+
+Use `inspect --sample` to write just the starter JSON to a file. Edit the values, then validate the result.
+
+```sh
+shredpdf inspect invoice.odt --sample > invoice-input.json
+shredpdf validate invoice.odt --data invoice-input.json --strict
 ```
 
-The pool uses a separate LibreOffice profile and Java UNO bridge per worker. Defaults are one worker, a 30 second timeout including queueing, and recycling after 100 jobs. Set Workers, Timeout and RestartAfter in pdf.Config. Use pool.Convert directly for an existing ODT. An application can also supply its own shredpdf.Converter with a `Convert(context.Context, []byte) ([]byte, error)` method.
+For complete examples, import `github.com/petecoop/shredpdf/examples`. Call `examples.Files.ReadFile("letter.odt")` and `examples.Files.ReadFile("letter.json")` to read a matching pair. The embedded filesystem also contains `invoice` and `statement` pairs.
 
-Each worker has a private temporary directory, its own LibreOffice profile and a randomly named local UNO pipe. Startup loads Writer and the PDF filter, so keep one pool alive for low latency. A one-shot CLI export pays this cost every time. Workers process one job at a time. A failed or expired job retires its worker, and a replacement starts in the background. A saturated pool can still queue while workers recycle.
+## Handle errors
+
+Check compilation errors at the call to `Compile`. An uploaded template that fails compilation can be reported as 422. Handle file access errors from `Open` separately. For validation, rendering and PDF export, use `errors.Is` and `errors.As` so wrapped causes remain visible.
+
+```go
+func status(err error) int {
+    var issues shredpdf.ValidationErrors
+    var render *shredpdf.RenderError
+    switch {
+    case errors.Is(err, pdf.ErrTimeout):
+        return 504
+    case errors.Is(err, pdf.ErrUnavailable):
+        return 503
+    case errors.As(err, &issues):
+        // Each issue has Path and Message, including array indexes in Path.
+        return 422
+    case errors.As(err, &render):
+        return 422
+    default:
+        return 502 // other converter failure
+    }
+}
+```
+
+Call this for a failed operation after handling caller cancellation (`context.Canceled`). `pdf.ErrTimeout` is `context.DeadlineExceeded`, including queue and startup deadlines. Missing converter dependencies, worker startup failures and a closed pool match `pdf.ErrUnavailable`. Keep internal converter diagnostics out of public responses.
+
+`Validate` and strict rendering apply defaults and report the same schema issues. A missing parent produces one issue at the parent. A present object can have multiple missing children. Reports include up to 1,000 issues followed by a notice at `$` if truncated. Strict rendering wraps failures in `*shredpdf.RenderError` and also evaluates selected expressions. Non-strict rendering skips schema validation but can still fail on [filter input](/values/#missing-values-in-filters). Normalisation errors and `ValidateSchema` failures are separate from the field list.
+
+## PDF export
+
+Create one pool at application startup and reuse it across requests. Pass it to `doc.PDF(requestCtx, pool)` or use `pool.Convert(requestCtx, odtBytes)` directly. A custom `shredpdf.Converter` implements `Convert(context.Context, []byte) ([]byte, error)`.
+
+```go
+// In the application startup function, before accepting requests.
+pool, err := pdf.NewPool(startupCtx, pdf.Config{Workers: 2})
+if err != nil {
+    return err
+}
+defer pool.Close()
+// Serve requests here and drain them before returning.
+```
+
+`NewPool` starts each LibreOffice process with a private profile and Java bridge, opens Writer and exports a blank PDF. No extra warm-up conversion is needed. `Ready()` only checks whether a warmed worker exists, including busy workers. Start with one worker and measure queue time and memory under load. Each worker handles one job at a time. The default timeout is 30 seconds including queueing. Workers recycle after 100 jobs by default, with staggered initial thresholds. Failed conversions also trigger background replacement.
+
+For intermittent use, set `Lazy: true` to defer process startup and `IdleTimeout: 5 * time.Minute` to stop each unused worker. Both are optional. A cold conversion pays startup time within its deadline. A fully idle or lazy pool reports false from `Ready()`, so avoid gating all traffic on that probe if requests must wake workers.
+
+The constructor context controls startup only. On SIGTERM stop accepting requests, drain the server and call `Close()` to cancel remaining work and wait for cleanup. For immediate shutdown on application cancellation, register `context.AfterFunc(appCtx, func() { pool.Close() })` and still call `Close()` before exiting to wait for cleanup. Repeated calls are safe.
 
 Before converting documents from untrusted sources with `pool.Convert`, check them with `shredpdf.CheckArchive(bytes)`.
 

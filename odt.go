@@ -195,7 +195,12 @@ func (t *Template) RenderStrict(data any) (Document, error) {
 func (t *Template) RenderStrictContext(ctx context.Context, data any) (Document, error) {
 	return t.render(ctx, data, true)
 }
-func (t *Template) render(ctx context.Context, data any, strict bool) (Document, error) {
+func (t *Template) render(ctx context.Context, data any, strict bool) (doc Document, err error) {
+	defer func() {
+		if err != nil {
+			err = &RenderError{Err: err}
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

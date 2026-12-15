@@ -40,7 +40,7 @@ func versionString() string {
 }
 
 const usage = `Usage: shredpdf <command> [file.odt] [options]
-  inspect   file.odt [--verbose]
+  inspect   file.odt [--verbose] [--sample]
   validate  file.odt [--strict] [--data data.json] [--schema schema.json]
   render    file.odt [--strict] --data data.json --output result.odt|result.pdf
   convert   file.odt --output result.pdf
@@ -89,8 +89,9 @@ func run(ctx context.Context, args []string) error {
 	args = args[1:]
 	var cfg serveConfig
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	var verbose bool
+	var verbose, sample bool
 	if cmd == "inspect" {
+		flags.BoolVar(&sample, "sample", false, "output editable JSON input instead of the inspection report")
 		flags.BoolVar(&verbose, "verbose", false, "include source locations for each variable")
 	}
 	flags.BoolVar(&cfg.playground, "playground", false, "serve the web playground at /playground/")
@@ -193,7 +194,11 @@ func run(ctx context.Context, args []string) error {
 		case "inspect":
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
-			return enc.Encode(t.InspectWithOptions(shredpdf.InspectOptions{Verbose: verbose}))
+			report := t.InspectWithOptions(shredpdf.InspectOptions{Verbose: verbose})
+			if sample {
+				return enc.Encode(report.Sample())
+			}
+			return enc.Encode(report)
 		case "validate":
 			if err := validateCommand(t, *schemaPath, *data, values, cfg.strict, render); err != nil {
 				return err

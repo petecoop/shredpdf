@@ -372,15 +372,15 @@ async function openFile(file, serverName = null, sample = null) {
     $('name').textContent = file.name;
     $('fileinfo').textContent = 'Drop another .odt here';
     if (!/\.odt$/i.test(file.name) || file.size>32*1024*1024) throw new Error('Choose an ODT file up to 32 MiB.');
-    const result = await (await request('templates/inspect?ast=1&verbose=1')).json();
+    const result = await (await request('templates/inspect?ast=1&verbose=1&sample=1')).json();
     if (id!==loadID) return;
     inspection = result;
-    values = data || seed(result.schema);
+    values = data || result.sample;
     $('original').href = sourceURL = URL.createObjectURL(file);
     $('original').download = file.name;
     $('original').hidden = false;
     $('fileinfo').textContent = result.variables.length+' fields' + (sample?.data ? ' · sample data' : '') + ' · Drop an ODT to replace';
-    const warnings = [...(result.warnings || []), ...(sample?.error ? [sample.error + ', starting from empty fields'] : [])];
+    const warnings = [...(result.warnings || []), ...(sample?.error ? [sample.error + ', using generated data'] : [])];
     $('warning').textContent = warnings.join(' · ');
     $('warning').hidden = !warnings.length;
     showTab('fields');controls(true);

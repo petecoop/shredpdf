@@ -62,3 +62,25 @@ Call `e.Open(path)` or `e.Compile(bytes)` on the configured engine. The followin
 - Treat inputs as read-only. Callbacks may run concurrently. Return the same value types used by JSON decoding, including float64, string, bool, nil, []any and map[string]any.
 - Register only operations you would allow any template author to invoke. Use distinct names for custom filters and built-ins. Registration rejects duplicates.
 - Include sources are plain UTF-8 template text, one paragraph per line. Markup is escaped. Nested includes are bounded and names resolve only through the registry.
+
+## Include shared wording
+
+Put this directive on a paragraph of its own.
+
+```text
+{% include "terms" %}
+```
+
+Create a UTF-8 file called `fragments/terms.txt`. Each line becomes a paragraph. It can contain expressions, including references to the surrounding loop item.
+
+```text
+Please pay within {{ days ?? 30 }} days.
+Thank you, {{ customer.name }}.
+```
+
+```sh
+shredpdf render contract.odt --includes fragments --data contract.json --output signed.odt
+shredpdf serve --playground --includes fragments
+```
+
+The CLI registers the directory's top-level .txt files by basename at startup. Restart the server after editing them. Include names are literal strings. A template has no filesystem access. The Go API above can register fragments directly.
