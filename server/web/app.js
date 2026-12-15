@@ -344,7 +344,8 @@ async function chooseTemplate(name) {
     ]);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Template unavailable');
     await openFile(new File([await res.blob()], name), name, sample);
-  } catch (e) { status(e.message, true); loadTemplates(); }
+    return true;
+  } catch (e) { status(e.message, true); loadTemplates(); return false; }
 }
 // sample is {data} or {error} for a server template with a sample file.
 async function openFile(file, serverName = null, sample = null) {
@@ -462,7 +463,15 @@ $('search').onkeydown = e => {
 window.addEventListener('keydown', e => {
   if (e.key === '/' && !$('picker').hidden && !e.target.closest('input,textarea,[contenteditable]')) { e.preventDefault(); $('search').focus(); }
 });
-loadTemplates();
+const templatesLoaded = loadTemplates();
 fetch('../docs/',{method:'HEAD'}).then(r=>{$('docs').hidden=!r.ok;}).catch(()=>{});
-fetch('../health').then(r=>r.json()).then(info=>{pdfEnabled=info.pdf;if (!loadID)openFile();})
+// Start on the first template in the folder (the list is sorted by name),
+// or on the built-in example when there are none or it cannot be opened.
+fetch('../health').then(r=>r.json()).then(async info=>{
+  pdfEnabled=info.pdf;
+  await templatesLoaded;
+  if (loadID) return;
+  if (serverTemplates.length && await chooseTemplate(serverTemplates[0].name)) return;
+  if (!loadID) openFile();
+})
 .catch(()=>{status('Service unavailable',true);clearPreview('Could not reach the local API.',true);});
