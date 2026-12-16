@@ -15,7 +15,7 @@ COPY *.go ./
 COPY cmd ./cmd
 COPY pdf ./pdf
 COPY server ./server
-COPY examples/embed.go examples/invoice.odt examples/invoice.json ./examples/
+COPY examples ./examples
 COPY docs/*.go ./docs/
 COPY --from=docs /docs/dist ./docs/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags docsembed \
