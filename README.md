@@ -1,4 +1,8 @@
-# ShredPDF
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/src/assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/src/assets/banner-light.svg">
+  <img alt="ShredPDF" src="docs/src/assets/banner-light.svg">
+</picture>
 
 ShredPDF generates PDFs from templates you design in LibreOffice Writer. Add placeholders, conditions and loops to an ordinary document, then fill it with JSON data to produce a finished PDF or an editable ODT. Run it from the command line, call the [HTTP API](docs/src/content/docs/http.md), or embed it in a [Go application](docs/src/content/docs/library.md).
 

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="160" viewBox="0 0 840 160" fill="none">
+  <title>ShredPDF</title>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1" fill="#c8d4d3"/>
+    </pattern>
+  </defs>
+  <rect x="0.5" y="0.5" width="839" height="159" rx="12" fill="#f6faf8" stroke="#dce3e2"/>
+  <rect x="1" y="1" width="838" height="158" rx="11.5" fill="url(#dots)"/>
+  <g transform="translate(266, 44)">
+    <svg width="60" height="72" viewBox="7 2 50 60" fill="none">
+      <path fill="#176354" d="M9 40V10Q9 4 15 4H49Q55 4 55 10V21L36 30L37 23Z"/>
+      <path fill="#96d7b2" d="M9 45L31 31L30 38L55 26V54Q55 60 49 60H15Q9 60 9 54Z"/>
+      <path stroke="#ffffff" stroke-width="4" d="M18 14H45M18 22H30"/>
+      <path stroke="#176354" stroke-width="4" d="M34 50H46"/>
+    </svg>
+    <text x="82" y="54" fill="#192d2b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="50" font-weight="700" letter-spacing="-1.6">ShredPDF</text>
+  </g>
+</svg>
