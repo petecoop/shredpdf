@@ -58,8 +58,8 @@ func TestRoutes(t *testing.T) {
 }
 
 func TestLiveHTTP(t *testing.T) {
-	if os.Getenv("ODT_LIVE") != "1" {
-		t.Skip("set ODT_LIVE=1")
+	if os.Getenv("SHREDPDF_LIVE") != "1" {
+		t.Skip("set SHREDPDF_LIVE=1")
 	}
 	pool, err := pdf.NewPool(context.Background(), pdf.Config{})
 	if err != nil {

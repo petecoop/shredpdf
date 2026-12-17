@@ -48,7 +48,7 @@ class Worker {
         String line;
         while ((line = reader.readLine()) != null) {
             String inputName;
-            if ("convert".equals(line) || "convert odt".equals(line)) {
+            if ("convert odt".equals(line)) {
                 inputName = "input.odt";
             } else if ("convert docx".equals(line)) {
                 inputName = "input.docx";

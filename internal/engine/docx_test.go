@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 import (
 	"archive/zip"
@@ -370,4 +370,16 @@ func TestDocxConcurrencyAndArchiveCheck(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+
+	// CheckArchive must reject malformed or directive-bearing [Content_Types].xml.
+	for _, badCT := range []string{
+		`<!DOCTYPE Types><Types/>`,
+		`<Types><unclosed>`,
+		`<WrongRoot/>`,
+	} {
+		bad := docxArchive(t, `<w:p/>`, map[string]string{"[Content_Types].xml": badCT})
+		if err := CheckArchive(bad); err == nil {
+			t.Fatalf("CheckArchive accepted invalid [Content_Types].xml: %s", badCT)
+		}
+	}
 }

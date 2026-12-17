@@ -336,7 +336,7 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var timings []string
-	contentType := shredpdf.MimeType
+	contentType := shredpdf.MimeTypeODT
 	if r.URL.Path != "/convert/pdf" {
 		started := time.Now()
 		b, err = render()

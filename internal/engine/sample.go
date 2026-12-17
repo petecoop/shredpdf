@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 // Sample returns fresh example input for editing. Inference cannot guarantee
 // that the result satisfies runtime expressions or custom filters.

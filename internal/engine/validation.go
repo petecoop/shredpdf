@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 import (
 	"fmt"
@@ -109,7 +109,7 @@ func (s *Schema) check(data any, path string, issues ValidationErrors) Validatio
 	return issues
 }
 
-// RenderError wraps a failure while producing an ODT document.
+// RenderError wraps a failure while producing a document.
 type RenderError struct{ Err error }
 
 func (e *RenderError) Error() string { return e.Err.Error() }

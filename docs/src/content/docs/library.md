@@ -33,7 +33,7 @@ func Letter(ctx context.Context, data any) (shredpdf.Document, error) {
 }
 ```
 
-Use `shredpdf.Compile(upload)` for a byte slice (`.odt` or `.docx`). Reuse the returned template across requests and goroutines. Compilation takes a copy of the archive. A document is a byte slice with `Save(path)` and `Format()` methods. Use `t.Format().MimeType()` (or `shredpdf.MimeType` / `shredpdf.DocxMimeType`) for the HTTP `Content-Type`.
+Use `shredpdf.Compile(upload)` for a byte slice (`.odt` or `.docx`). Reuse the returned template across requests and goroutines. Compilation takes a copy of the archive. A document is a byte slice with `Save(path)` and `Format()` methods. Use `t.Format().MimeType()` (or `shredpdf.MimeTypeODT` / `shredpdf.MimeTypeDOCX`) for the HTTP `Content-Type`.
 
 Templates accept JSON-compatible maps and structs. Use JSON tags to match field names. Input numbers become float64. `Render(data)` uses a background context. Rendering does not implicitly validate missing fields.
 

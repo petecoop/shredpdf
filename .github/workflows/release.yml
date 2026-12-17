@@ -68,7 +68,7 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
           labels: |
             org.opencontainers.image.title=ShredPDF
-            org.opencontainers.image.description=Render LibreOffice Writer templates to ODT and PDF over HTTP
+            org.opencontainers.image.description=Render ODT and DOCX templates to documents and PDFs over HTTP
             org.opencontainers.image.licenses=MIT
       - uses: docker/build-push-action@v6
         with:

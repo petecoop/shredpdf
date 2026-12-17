@@ -64,12 +64,12 @@ func TestDocxRoutesAndFormatChecks(t *testing.T) {
 	if res := upload("/templates/validate", "a.docx", docx, `{"test":"A"}`); res.Code != 200 {
 		t.Fatalf("validate: %d %s", res.Code, res.Body.String())
 	}
-	if res := upload("/render", "a.docx", docx, `{"test":"World"}`); res.Code != 200 || res.Header().Get("Content-Type") != shredpdf.DocxMimeType || !strings.Contains(res.Header().Get("Server-Timing"), "docx;") {
+	if res := upload("/render", "a.docx", docx, `{"test":"World"}`); res.Code != 200 || res.Header().Get("Content-Type") != shredpdf.MimeTypeDOCX || !strings.Contains(res.Header().Get("Server-Timing"), "docx;") {
 		t.Fatalf("render docx: %d %v %s", res.Code, res.Header(), res.Body.String())
 	} else if !bytes.HasPrefix(res.Body.Bytes(), []byte("PK")) {
 		t.Fatalf("expected zip output")
 	}
-	if res := upload("/render", "a.odt", odt, `{"test":"World"}`); res.Code != 200 || res.Header().Get("Content-Type") != shredpdf.MimeType || !strings.Contains(res.Header().Get("Server-Timing"), "odt;") {
+	if res := upload("/render", "a.odt", odt, `{"test":"World"}`); res.Code != 200 || res.Header().Get("Content-Type") != shredpdf.MimeTypeODT || !strings.Contains(res.Header().Get("Server-Timing"), "odt;") {
 		t.Fatalf("render odt: %d %v %s", res.Code, res.Header(), res.Body.String())
 	}
 	if res := upload("/render/pdf", "a.docx", docx, `{"test":"World"}`); res.Code != 200 || !bytes.HasPrefix(res.Body.Bytes(), []byte("%PDF-")) {
@@ -109,7 +109,7 @@ func TestDocxNamedTemplatesAndPlayground(t *testing.T) {
 	for _, q := range []string{"quote", "quote.docx"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("POST", "/render?template="+q, strings.NewReader(`{"name":"Bob"}`)))
-		if w.Code != 200 || w.Header().Get("Content-Type") != shredpdf.DocxMimeType {
+		if w.Code != 200 || w.Header().Get("Content-Type") != shredpdf.MimeTypeDOCX {
 			t.Fatalf("template=%s: %d %s", q, w.Code, w.Body.String())
 		}
 		w2 := httptest.NewRecorder()
@@ -128,7 +128,7 @@ func TestDocxNamedTemplatesAndPlayground(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/playground/templates/quote.docx", nil))
-	if w.Code != 200 || w.Header().Get("Content-Type") != shredpdf.DocxMimeType {
+	if w.Code != 200 || w.Header().Get("Content-Type") != shredpdf.MimeTypeDOCX {
 		t.Fatalf("playground template download: %d %v", w.Code, w.Header())
 	}
 	w = httptest.NewRecorder()

@@ -13,8 +13,8 @@ import (
 )
 
 func TestLivePool(t *testing.T) {
-	if os.Getenv("ODT_LIVE") != "1" {
-		t.Skip("set ODT_LIVE=1 for real conversions")
+	if os.Getenv("SHREDPDF_LIVE") != "1" {
+		t.Skip("set SHREDPDF_LIVE=1 for real conversions")
 	}
 	ctx := context.Background()
 	tmpl, err := shredpdf.Open("../testdata/basic-template.odt")
@@ -60,8 +60,8 @@ func TestLivePool(t *testing.T) {
 }
 
 func TestLiveDocxPool(t *testing.T) {
-	if os.Getenv("ODT_LIVE") != "1" {
-		t.Skip("set ODT_LIVE=1 for real conversions")
+	if os.Getenv("SHREDPDF_LIVE") != "1" {
+		t.Skip("set SHREDPDF_LIVE=1 for real conversions")
 	}
 	wNS := "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 	files := map[string]string{

@@ -84,7 +84,7 @@ shredpdf serve --playground --templates examples --samples examples
 
 ## Build and test
 
-With Go 1.26 or newer, run `go build ./cmd/shredpdf` and `go test ./...`. Set `ODT_LIVE=1` to include LibreOffice integration tests. For an embedded documentation build, run `npm --prefix docs ci` and `npm --prefix docs run build` with Node.js 24, then `go build -tags docsembed ./cmd/shredpdf`.
+With Go 1.26 or newer, run `go build ./cmd/shredpdf` and `go test ./...`. Set `SHREDPDF_LIVE=1` to include LibreOffice integration tests. For an embedded documentation build, run `npm --prefix docs ci` and `npm --prefix docs run build` with Node.js 24, then `go build -tags docsembed ./cmd/shredpdf`.
 
 See [Security](SECURITY.md) for private reporting and [Third-party notices](THIRD_PARTY_NOTICES.txt) for bundled components.
 

@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 import (
 	"bytes"
@@ -8,11 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-)
-
-const (
-	textNS  = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
-	tableNS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
 )
 
 type node struct {
@@ -65,99 +60,9 @@ func (c *compiler) compile(data []byte) (*node, error) {
 			}
 			n.kind = "xml"
 			if c.format == FormatDOCX {
-				if v.Name.Local == "docPr" || v.Name.Local == "cNvPr" {
-					for _, a := range v.Attr {
-						if a.Name.Local == "id" {
-							if id, err := strconv.Atoi(a.Value); err == nil && id > c.maxDocPrID {
-								c.maxDocPrID = id
-							}
-						}
-					}
-				}
-				if isWordNS(v.Name.Space) {
-					switch v.Name.Local {
-					case "p":
-						c.paragraphs++
-						n.kind = "paragraph"
-						n.loc = c.loc()
-					case "pPr":
-						n.kind = "pPr"
-					case "r":
-						n.kind = "run"
-					case "rPr":
-						n.kind = "rPr"
-					case "t":
-						n.kind = "wtext"
-					case "proofErr":
-						n.kind = "proofErr"
-					case "tab", "cr":
-						n.kind = "space"
-						n.name = "1"
-					case "br":
-						brType := ""
-						for _, a := range v.Attr {
-							if a.Name.Local == "type" {
-								brType = a.Value
-							}
-						}
-						if brType == "" || brType == "textWrapping" {
-							n.kind = "space"
-							n.name = "1"
-						}
-					case "tbl":
-						c.tables++
-						c.rows = 0
-					case "tr":
-						c.rows++
-						c.cells = 0
-						n.kind = "row"
-					case "tc":
-						c.cells++
-					}
-				}
-			} else {
-				switch v.Name.Space {
-				case "urn:oasis:names:tc:opendocument:xmlns:office:1.0":
-					if v.Name.Local == "automatic-styles" {
-						n.kind = "automatic-styles"
-					}
-				case textNS:
-					switch v.Name.Local {
-					case "span":
-						n.kind = "span"
-					case "p", "h":
-						c.paragraphs++
-						n.kind = "paragraph"
-						n.loc = c.loc()
-					case "s":
-						count := 1
-						for _, a := range v.Attr {
-							if a.Name.Local == "c" {
-								count, _ = strconv.Atoi(a.Value)
-							}
-						}
-						if count < 1 || count > 4096 {
-							return nil, fmt.Errorf("invalid space count")
-						}
-						n.kind = "space"
-						n.name = strconv.Itoa(count)
-					case "tab", "line-break":
-						n.kind = "space"
-						n.name = "1"
-					}
-				case tableNS:
-					switch v.Name.Local {
-					case "table":
-						c.tables++
-						c.rows = 0
-					case "table-row":
-						c.rows++
-						c.cells = 0
-						n.kind = "row"
-					case "table-cell":
-						c.cells++
-					}
-				}
+				c.classifyDOCX(v, n)
+			} else if err := c.classifyODT(v, n); err != nil {
+				return nil, err
 			}
 			stack = append(stack, n)
 		case xml.EndElement:
@@ -254,8 +159,6 @@ func collect(n *node, b *strings.Builder, runs *[]run) error {
 	}
 	return nil
 }
-
-const pageBreakXML = `<text:p xmlns:text="` + textNS + `" text:style-name="ShredPDFPageBreak"/>`
 
 var markers = regexp.MustCompile(`\{[{%#]`)
 var loopRE = regexp.MustCompile(`^([a-zA-Z_]\w*)\s+in\s+(.+)$`)
@@ -519,14 +422,8 @@ func (c *compiler) prepare(n, row *node) error {
 			if err != nil {
 				return err
 			}
-			if x.kind == "paragraph" {
-				if c.format == FormatDOCX {
-					if touched {
-						before, after = edgesDocx(x)
-					}
-				} else {
-					before, after = edges(x)
-				}
+			if x.kind == "paragraph" && (c.format != FormatDOCX || touched) {
+				before, after = edges(x, c.format)
 			}
 		}
 		if err := c.prepare(x, row); err != nil {

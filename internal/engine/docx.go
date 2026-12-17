@@ -1,11 +1,14 @@
-package shredpdf
+package engine
 
 import (
+	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -14,8 +17,6 @@ import (
 )
 
 const (
-	DocxMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
 	wNS          = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 	wStrictNS    = "http://purl.oclc.org/ooxml/wordprocessingml/main"
 	wpNS         = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
@@ -28,30 +29,330 @@ const (
 	docxPageBreakXML = `<w:p xmlns:w="` + wNS + `"><w:r><w:br w:type="page"/></w:r></w:p>`
 )
 
-// Format identifies a supported template archive format.
-type Format string
-
-const (
-	FormatODT  Format = "odt"
-	FormatDOCX Format = "docx"
-)
-
-func (f Format) MimeType() string {
-	if f == FormatDOCX {
-		return DocxMimeType
-	}
-	return MimeType
-}
-
-func (f Format) Ext() string {
-	if f == FormatDOCX {
-		return ".docx"
-	}
-	return ".odt"
-}
-
 func isWordNS(space string) bool {
 	return space == wNS || space == wStrictNS
+}
+
+func (t *Template) loadDOCX(seen map[string]bool, entries map[string][]byte, compile bool, reg registry) error {
+	if err := validateDocxXML(entries["[Content_Types].xml"], "Types"); err != nil {
+		return fmt.Errorf("content types: %w", err)
+	}
+	t.format = FormatDOCX
+	if !compile {
+		return nil
+	}
+	t.contentTypes = entries["[Content_Types].xml"]
+	t.cost += len(t.contentTypes)
+	if b := entries["_rels/.rels"]; len(b) > 0 {
+		cleaned, removed, err := withoutDocxThumbnail(b)
+		if err != nil {
+			return fmt.Errorf("relationships: %w", err)
+		}
+		t.rootRels = cleaned
+		t.cost += len(t.rootRels)
+		for _, p := range removed {
+			t.skipFiles[p] = true
+		}
+	}
+	partOrder, err := parseDocxParts(entries["word/_rels/document.xml.rels"], seen)
+	if err != nil {
+		return fmt.Errorf("document relationships: %w", err)
+	}
+	for _, part := range partOrder {
+		b, ok := entries[part]
+		if !ok {
+			continue
+		}
+		c := &compiler{file: part, format: FormatDOCX, registry: reg}
+		root, err := c.compile(b)
+		if err != nil {
+			return err
+		}
+		if c.maxDocPrID > t.maxDocPrID {
+			t.maxDocPrID = c.maxDocPrID
+		}
+		if err := t.indexPart(part, root); err != nil {
+			return err
+		}
+		if rb := entries[relsPathFor(part)]; len(rb) > 0 {
+			maxID, err := scanMaxRId(rb)
+			if err != nil {
+				return fmt.Errorf("%s: %w", relsPathFor(part), err)
+			}
+			t.partRels[part] = rb
+			t.partMaxRId[part] = maxID
+			t.cost += len(rb)
+		}
+	}
+	return nil
+}
+
+func (c *compiler) classifyDOCX(v xml.StartElement, n *node) {
+	if v.Name.Local == "docPr" || v.Name.Local == "cNvPr" {
+		for _, a := range v.Attr {
+			if a.Name.Local == "id" {
+				if id, err := strconv.Atoi(a.Value); err == nil && id > c.maxDocPrID {
+					c.maxDocPrID = id
+				}
+			}
+		}
+	}
+	if !isWordNS(v.Name.Space) {
+		return
+	}
+	switch v.Name.Local {
+	case "p":
+		c.paragraphs++
+		n.kind = "paragraph"
+		n.loc = c.loc()
+	case "pPr":
+		n.kind = "pPr"
+	case "r":
+		n.kind = "run"
+	case "rPr":
+		n.kind = "rPr"
+	case "t":
+		n.kind = "wtext"
+	case "proofErr":
+		n.kind = "proofErr"
+	case "tab", "cr":
+		n.kind = "space"
+		n.name = "1"
+	case "br":
+		brType := ""
+		for _, a := range v.Attr {
+			if a.Name.Local == "type" {
+				brType = a.Value
+			}
+		}
+		if brType == "" || brType == "textWrapping" {
+			n.kind = "space"
+			n.name = "1"
+		}
+	case "tbl":
+		c.tables++
+		c.rows = 0
+	case "tr":
+		c.rows++
+		c.cells = 0
+		n.kind = "row"
+	case "tc":
+		c.cells++
+	}
+}
+
+func (t *Template) renderDOCX(ctx context.Context, m map[string]any, strict bool) (Document, error) {
+	var buf bytes.Buffer
+	if t.inputSize > 0 {
+		buf.Grow(t.inputSize)
+	}
+	z := zip.NewWriter(&buf)
+	mediaNames := maps.Clone(t.mediaNames)
+	if mediaNames == nil {
+		mediaNames = map[string]bool{}
+	}
+	partMaxRId := maps.Clone(t.partMaxRId)
+	if partMaxRId == nil {
+		partMaxRId = map[string]int{}
+	}
+	state := &docxRenderState{
+		nextDocPr:  t.maxDocPrID,
+		mediaNames: mediaNames,
+		partMaxRId: partMaxRId,
+	}
+	r := renderer{format: FormatDOCX, docx: state, strict: strict, ctx: ctx, left: maxExpanded, steps: 2000000}
+	written := map[string]bool{}
+
+	for _, part := range t.partOrder {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		root := t.parts[part]
+		if root == nil {
+			continue
+		}
+		state.part = part
+		w, err := z.Create(part)
+		if err != nil {
+			return nil, err
+		}
+		r.w = w
+		if err = r.render(root, &scope{fields: t.fields, data: map[string]any{}, parent: &scope{data: m}}); err != nil {
+			return nil, err
+		}
+		written[part] = true
+	}
+
+	for _, med := range state.media {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		w, err := z.Create(med.path)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = w.Write(med.data); err != nil {
+			return nil, err
+		}
+		written[med.path] = true
+	}
+
+	ct, err := ensureDocxContentTypes(t.contentTypes, state.needPNG, state.needJPG)
+	if err != nil {
+		return nil, err
+	}
+	w, err := z.Create("[Content_Types].xml")
+	if err != nil {
+		return nil, err
+	}
+	r.w = w
+	if err = r.writeBytes(ct); err != nil {
+		return nil, err
+	}
+	written["[Content_Types].xml"] = true
+
+	if len(t.rootRels) > 0 {
+		w, err := z.Create("_rels/.rels")
+		if err != nil {
+			return nil, err
+		}
+		r.w = w
+		if err = r.writeBytes(t.rootRels); err != nil {
+			return nil, err
+		}
+		written["_rels/.rels"] = true
+	}
+
+	for _, part := range t.partOrder {
+		added := state.partRels[part]
+		if len(added) == 0 {
+			continue
+		}
+		relsPath := relsPathFor(part)
+		relsBytes, err := appendDocxRels(t.partRels[part], added)
+		if err != nil {
+			return nil, err
+		}
+		w, err := z.Create(relsPath)
+		if err != nil {
+			return nil, err
+		}
+		r.w = w
+		if err = r.writeBytes(relsBytes); err != nil {
+			return nil, err
+		}
+		written[relsPath] = true
+	}
+
+	var scratchPtr *[]byte
+	defer func() {
+		if scratchPtr != nil {
+			copyBufPool.Put(scratchPtr)
+		}
+	}()
+	for _, f := range t.files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if written[f.Name] || t.skipFiles[f.Name] {
+			continue
+		}
+		if err = copyRawZipEntry(z, f, &r, &scratchPtr); err != nil {
+			return nil, err
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err = z.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (r *renderer) docxText(s string) error {
+	if len(s) == 0 {
+		return nil
+	}
+	if len(s) > r.left {
+		return fmt.Errorf("output too large")
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	for len(s) > 0 {
+		i := len(s)
+		for j := 0; j < len(s); j++ {
+			c := s[j]
+			if c == '\n' || c == '\r' || c == '\t' {
+				i = j
+				break
+			}
+		}
+		if i > 0 {
+			if err := r.write(`<w:t xmlns:w="` + wNS + `" xml:space="preserve">`); err != nil {
+				return err
+			}
+			if err := r.writeEscaped(s[:i]); err != nil {
+				return err
+			}
+			if err := r.write(`</w:t>`); err != nil {
+				return err
+			}
+			s = s[i:]
+			continue
+		}
+		tag := "br"
+		if s[0] == '\t' {
+			tag = "tab"
+		}
+		if err := r.write(`<w:` + tag + ` xmlns:w="` + wNS + `"/>`); err != nil {
+			return err
+		}
+		s = s[1:]
+	}
+	return nil
+}
+
+func (r *renderer) docxImage(raw []byte, isPNG bool, width, height string) error {
+	r.left -= len(raw)
+	if r.left < 0 {
+		return fmt.Errorf("output too large")
+	}
+	rID, mediaName, docPrID := r.docx.addImage(raw, isPNG)
+	return r.write(docxDrawingXML(rID, mediaName, docPrID, dimensionToEMU(width), dimensionToEMU(height)))
+}
+
+// validateDocxXML verifies well-formed XML with the expected root element and no XML directives.
+func validateDocxXML(data []byte, wantRoot string) error {
+	d := xml.NewDecoder(bytes.NewReader(data))
+	roots := 0
+	depth := 0
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		switch v := tok.(type) {
+		case xml.Directive:
+			return fmt.Errorf("XML directives disabled")
+		case xml.StartElement:
+			if depth == 0 {
+				roots++
+				if wantRoot != "" && v.Name.Local != wantRoot {
+					return fmt.Errorf("expected root element %s", wantRoot)
+				}
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+		}
+	}
+	if roots != 1 {
+		return fmt.Errorf("expected one XML root")
+	}
+	return nil
 }
 
 func relsPathFor(part string) string {
@@ -136,7 +437,7 @@ func parseDocxParts(rels []byte, seen map[string]bool) ([]string, error) {
 }
 
 // withoutDocxThumbnail removes thumbnail relationships from _rels/.rels and
-// returns the stripped thumbnail archive path, if any.
+// returns any stripped thumbnail archive paths.
 func withoutDocxThumbnail(data []byte) ([]byte, []string, error) {
 	if len(data) == 0 {
 		return nil, nil, nil
@@ -429,7 +730,6 @@ func insertBeforeRootEnd(data []byte, snippet, rootLocal string) ([]byte, error)
 	}
 	var out bytes.Buffer
 	if rootEndStart == rootStartEnd && strings.HasSuffix(rootTag, "/>") {
-		// Self-closing root element, e.g. <Relationships xmlns="..."/>
 		name := rootLocal
 		if i := strings.IndexAny(rootTag[1:], " \t\r\n/>"); i > 0 {
 			name = rootTag[1 : 1+i]

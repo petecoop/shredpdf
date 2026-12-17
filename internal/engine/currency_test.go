@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 import (
 	"strings"

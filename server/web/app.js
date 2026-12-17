@@ -120,7 +120,7 @@ function clearPreview(reason, error = false) {
   $('timing').textContent = '';
 }
 function controls(ready) {
-  $('odt').disabled = $('validate').disabled = !ready;
+  $('save-doc').disabled = $('validate').disabled = !ready;
   $('pdf').disabled = $('refresh').disabled = !ready || !pdfEnabled;
   $('live').disabled = !pdfEnabled;
 }
@@ -375,7 +375,7 @@ async function openFile(file, serverName = null, sample = null) {
     const extMatch = file.name.match(/\.(odt|docx)$/i);
     templateExt = extMatch ? extMatch[1].toLowerCase() : 'odt';
     $('file-icon').textContent = templateExt.toUpperCase();
-    $('odt').textContent = 'Save ' + templateExt.toUpperCase();
+    $('save-doc').textContent = 'Save ' + templateExt.toUpperCase();
     $('name').textContent = file.name;
     $('fileinfo').textContent = 'Drop another .odt or .docx here';
     if (!extMatch || file.size>32*1024*1024) throw new Error('Choose an ODT or DOCX file up to 32 MiB.');
@@ -446,7 +446,7 @@ new ResizeObserver(() => {
   if (zoom === 'fit') resizeTimer = setTimeout(reshow, 120);
 }).observe($('canvas'));
 $('live').onchange=()=>{if ($('live').checked)render();else clearTimeout(timer);};
-$('odt').onclick=()=>download(templateExt);
+$('save-doc').onclick=()=>download(templateExt);
 $('pdf').onclick=()=>download('pdf');
 window.ondragover=e=>{e.preventDefault();$('overlay').hidden=false;};
 window.ondragleave=e=>{if (!e.relatedTarget)$('overlay').hidden=true;};

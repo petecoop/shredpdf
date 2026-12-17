@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 // Writer can give each delimiter, directive and value a different text style.
 // Lift control markers out of style wrappers before pairing them. Reopen a
@@ -52,8 +52,12 @@ func inline(nodes []*node) []*node {
 
 // A block can start just before a heading and finish just after a value
 // several paragraphs later. Move only unmatched edge markers to the parent.
-func edges(p *node) (before, after []*node) {
-	p.children = inline(p.children)
+func edges(p *node, format Format) (before, after []*node) {
+	if format == FormatDOCX {
+		p.children = inlineDocx(p.children)
+	} else {
+		p.children = inline(p.children)
+	}
 	balance := 0
 	for _, x := range p.children {
 		if !control(x) {
@@ -66,12 +70,18 @@ func edges(p *node) (before, after []*node) {
 			balance--
 		}
 	}
-	for len(p.children) > 0 && balance != 0 {
+	firstIdx := 0
+	if format == FormatDOCX {
+		for firstIdx < len(p.children) && p.children[firstIdx].kind == "pPr" {
+			firstIdx++
+		}
+	}
+	for firstIdx < len(p.children) && balance != 0 {
 		j := len(p.children) - 1
-		first, last := p.children[0], p.children[j]
+		first, last := p.children[firstIdx], p.children[j]
 		if balance > 0 && control(first) && (first.kind == "if" || first.kind == "for") {
 			before = append(before, first)
-			p.children = p.children[1:]
+			p.children = append(p.children[:firstIdx], p.children[firstIdx+1:]...)
 			balance--
 		} else if balance < 0 && control(last) && (last.kind == "endif" || last.kind == "endfor") {
 			after = append([]*node{last}, after...)
@@ -212,40 +222,4 @@ func inlineDocx(nodes []*node) []*node {
 		}
 	}
 	return out
-}
-
-func edgesDocx(p *node) (before, after []*node) {
-	p.children = inlineDocx(p.children)
-	balance := 0
-	for _, x := range p.children {
-		if !control(x) {
-			continue
-		}
-		switch x.kind {
-		case "if", "for":
-			balance++
-		case "endif", "endfor":
-			balance--
-		}
-	}
-	firstIdx := 0
-	for firstIdx < len(p.children) && p.children[firstIdx].kind == "pPr" {
-		firstIdx++
-	}
-	for firstIdx < len(p.children) && balance != 0 {
-		j := len(p.children) - 1
-		first, last := p.children[firstIdx], p.children[j]
-		if balance > 0 && control(first) && (first.kind == "if" || first.kind == "for") {
-			before = append(before, first)
-			p.children = append(p.children[:firstIdx], p.children[firstIdx+1:]...)
-			balance--
-		} else if balance < 0 && control(last) && (last.kind == "endif" || last.kind == "endfor") {
-			after = append([]*node{last}, after...)
-			p.children = p.children[:j]
-			balance++
-		} else {
-			break
-		}
-	}
-	return before, after
 }

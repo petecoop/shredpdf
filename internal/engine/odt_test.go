@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 import (
 	"archive/zip"
@@ -17,7 +17,7 @@ func engineFixture(t testing.TB, engine *Engine, body string) *Template {
 	t.Helper()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
-	for k, v := range map[string]string{"mimetype": MimeType, "content.xml": `<root xmlns:t="` + textNS + `" xmlns:b="` + tableNS + `">` + body + "</root>", "styles.xml": `<root xmlns:t="` + textNS + `"><t:p>{{ header ?? "Default" }}</t:p></root>`, "Pictures/keep": "unchanged"} {
+	for k, v := range map[string]string{"mimetype": MimeTypeODT, "content.xml": `<root xmlns:t="` + textNS + `" xmlns:b="` + tableNS + `">` + body + "</root>", "styles.xml": `<root xmlns:t="` + textNS + `"><t:p>{{ header ?? "Default" }}</t:p></root>`, "Pictures/keep": "unchanged"} {
 		w, _ := z.Create(k)
 		io.WriteString(w, v)
 	}
@@ -115,7 +115,7 @@ func TestBlocks(t *testing.T) {
 }
 func TestNativeFixtures(t *testing.T) {
 	for _, name := range []string{"basic-template", "tablerow"} {
-		tmpl, err := Open("testdata/" + name + ".odt")
+		tmpl, err := Open("../../testdata/" + name + ".odt")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +161,7 @@ func TestConcurrency(t *testing.T) {
 	wg.Wait()
 }
 func BenchmarkRender(b *testing.B) {
-	t, err := Open("testdata/basic-template.odt")
+	t, err := Open("../../testdata/basic-template.odt")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func BenchmarkRender(b *testing.B) {
 }
 
 func TestMetadata(t *testing.T) {
-	tmpl, err := Open("examples/invoice.odt")
+	tmpl, err := Open("../../examples/invoice.odt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestImageAndConditional(t *testing.T) {
 }
 
 func TestAvailableSchema(t *testing.T) {
-	t1, err := Open("examples/invoice.odt")
+	t1, err := Open("../../examples/invoice.odt")
 	if err != nil {
 		t.Fatal(err)
 	}

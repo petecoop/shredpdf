@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 // Node is a detached, JSON-friendly view of template operations without the
 // original XML, binary assets, callbacks or rendered data.

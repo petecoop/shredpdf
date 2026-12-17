@@ -42,8 +42,8 @@ func TestPoolErrors(t *testing.T) {
 }
 
 func TestLiveIdleRestart(t *testing.T) {
-	if os.Getenv("ODT_LIVE") != "1" {
-		t.Skip("set ODT_LIVE=1 for real conversions")
+	if os.Getenv("SHREDPDF_LIVE") != "1" {
+		t.Skip("set SHREDPDF_LIVE=1 for real conversions")
 	}
 	ctx := context.Background()
 	p, err := NewPool(ctx, Config{Lazy: true, IdleTimeout: 150 * time.Millisecond})

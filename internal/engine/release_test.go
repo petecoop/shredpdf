@@ -1,4 +1,4 @@
-package shredpdf
+package engine
 
 import (
 	"archive/zip"
@@ -88,7 +88,7 @@ func TestInvalidSyntax(t *testing.T) {
 func TestPreviewRemoval(t *testing.T) {
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
-	for name, body := range map[string]string{"mimetype": MimeType, "content.xml": "<r/>", "Thumbnails/thumbnail.png": "old", "META-INF/manifest.xml": `<m:manifest xmlns:m="urn:example"><m:file-entry m:full-path="Thumbnails/thumbnail.png"/><m:file-entry m:full-path="content.xml"/></m:manifest>`} {
+	for name, body := range map[string]string{"mimetype": MimeTypeODT, "content.xml": "<r/>", "Thumbnails/thumbnail.png": "old", "META-INF/manifest.xml": `<m:manifest xmlns:m="urn:example"><m:file-entry m:full-path="Thumbnails/thumbnail.png"/><m:file-entry m:full-path="content.xml"/></m:manifest>`} {
 		w, _ := z.Create(name)
 		io.WriteString(w, body)
 	}
@@ -115,11 +115,11 @@ func TestExamples(t *testing.T) {
 		{"letter", ".odt", "content.xml"},
 		{"statement", ".odt", "content.xml"},
 	} {
-		tpl, err := Open("examples/" + tc.name + tc.ext)
+		tpl, err := Open("../../examples/" + tc.name + tc.ext)
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := os.ReadFile("examples/" + tc.name + ".json")
+		raw, err := os.ReadFile("../../examples/" + tc.name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}

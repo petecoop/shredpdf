@@ -179,7 +179,7 @@ func NewPool(ctx context.Context, c Config) (*Pool, error) {
 	return p, nil
 }
 func (w *worker) start(ctx context.Context, c Config) error {
-	dir, err := os.MkdirTemp("", "odt-worker-")
+	dir, err := os.MkdirTemp("", "shredpdf-worker-")
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func (w *worker) start(ctx context.Context, c Config) error {
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	pipe := fmt.Sprintf("odt%x", nonce)
+	pipe := fmt.Sprintf("shredpdf%x", nonce)
 	profile := (&url.URL{Scheme: "file", Path: filepath.Join(dir, "profile")}).String()
 	w.office = exec.Command(c.Office, "-env:UserInstallation="+profile, "--headless", "--norestore", "--nodefault", "--nofirststartwizard", "--accept=pipe,name="+pipe+";urp;")
 	w.office.Dir = dir
@@ -357,6 +357,7 @@ func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error
 	return out, nil
 }
 
+// inputExtension mirrors shredpdf.DetectFormat without importing the root package.
 func inputExtension(input []byte) string {
 	z, err := zip.NewReader(bytes.NewReader(input), int64(len(input)))
 	if err != nil {
