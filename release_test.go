@@ -107,12 +107,19 @@ func TestPreviewRemoval(t *testing.T) {
 	}
 }
 func TestExamples(t *testing.T) {
-	for _, name := range []string{"invoice", "letter", "statement"} {
-		tpl, err := Open("examples/" + name + ".odt")
+	for _, tc := range []struct {
+		name, ext, xmlPart string
+	}{
+		{"invoice", ".odt", "content.xml"},
+		{"invoice-detailed", ".docx", "word/document.xml"},
+		{"letter", ".odt", "content.xml"},
+		{"statement", ".odt", "content.xml"},
+	} {
+		tpl, err := Open("examples/" + tc.name + tc.ext)
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := os.ReadFile("examples/" + name + ".json")
+		raw, err := os.ReadFile("examples/" + tc.name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,10 +129,16 @@ func TestExamples(t *testing.T) {
 		}
 		doc, err := tpl.RenderStrict(data)
 		if err != nil {
-			t.Fatal(name, err)
+			t.Fatal(tc.name, err)
 		}
-		if body := extract(t, doc, "content.xml"); strings.Contains(body, "{{") || strings.Contains(body, "{%") {
-			t.Fatal(name)
+		var body string
+		if tc.ext == ".docx" {
+			body = extractDocx(t, doc, tc.xmlPart)
+		} else {
+			body = extract(t, doc, tc.xmlPart)
+		}
+		if strings.Contains(body, "{{") || strings.Contains(body, "{%") {
+			t.Fatal(tc.name)
 		}
 	}
 }

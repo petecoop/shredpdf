@@ -1,0 +1,162 @@
+{
+  "company": {
+    "name": "Example Studio Ltd",
+    "tagline": "Product Design & Engineering",
+    "address": "10 Example Street\nExampleton EX1 2AB\nUnited Kingdom",
+    "email": "billing@example.com",
+    "phone": "+44 20 7946 0100",
+    "website": "example.com",
+    "registration": "00000000",
+    "vat_number": "GB 000 0000 00"
+  },
+  "customer": {
+    "name": "Sample Retail Co.",
+    "contact": "Alex Morgan (Operations)",
+    "address": "24 Sample Avenue\nSampleford SM2 3CD\nUnited Kingdom",
+    "email": "accounts@customer.example",
+    "vat_number": "GB 000 0000 01"
+  },
+  "invoice": {
+    "number": "INV-2026-0418",
+    "date": "2026-12-01",
+    "due_date": "2026-12-31",
+    "po_number": "PO-EX-9921",
+    "project": "Storefront Rebuild — Phase 2",
+    "currency": "GBP",
+    "terms_days": 30,
+    "discount_rate": 0.05,
+    "tax_rate": 0.2,
+    "paid": false,
+    "note": "Includes 5% preferred partner discount and Q4 launch support handover.",
+    "items": [
+      {
+        "name": "Discovery & Architecture Workshop",
+        "description": "Stakeholder interviews, checkout flow audit, and technical RFC sign-off",
+        "sku": "CON-101",
+        "quantity": 2,
+        "unit_price": 950,
+        "amount": 1900
+      },
+      {
+        "name": "Design System Component Library",
+        "description": "Accessible typography, colour tokens, form controls, and responsive grid specs",
+        "sku": "DES-204",
+        "quantity": 4,
+        "unit_price": 850,
+        "amount": 3400
+      },
+      {
+        "name": "Product Listing & Faceted Search UI",
+        "description": "Filter drawer, instant search suggestions, sort controls, and empty states",
+        "sku": "ENG-301",
+        "quantity": 5,
+        "unit_price": 900,
+        "amount": 4500
+      },
+      {
+        "name": "Product Detail Page & Variant Selector",
+        "description": "High-res gallery, size guide modal, stock indicators, and swatch switching",
+        "sku": "ENG-302",
+        "quantity": 4,
+        "unit_price": 900,
+        "amount": 3600
+      },
+      {
+        "name": "Cart Drawer & Promo Code Engine",
+        "description": "Slide-over basket, real-time shipping threshold bar, and voucher validation",
+        "sku": "ENG-305",
+        "quantity": 3,
+        "unit_price": 900,
+        "amount": 2700
+      },
+      {
+        "name": "Multi-Step Checkout Integration",
+        "description": "Address lookup, delivery slots, card payment form, and express wallet checkout",
+        "sku": "ENG-310",
+        "quantity": 6,
+        "unit_price": 950,
+        "amount": 5700
+      },
+      {
+        "name": "Inventory Sync Service",
+        "description": "Idempotent webhook consumer and nightly stock reconciliation job",
+        "sku": "BE-401",
+        "quantity": 4,
+        "unit_price": 950,
+        "amount": 3800
+      },
+      {
+        "name": "Order Confirmation & Transactional Emails",
+        "description": "Branded HTML receipts, dispatch alerts, and downloadable PDF invoices",
+        "sku": "BE-404",
+        "quantity": 2,
+        "unit_price": 800,
+        "amount": 1600
+      },
+      {
+        "name": "Customer Account & Order History Portal",
+        "description": "Saved addresses, returns initiation, and reorder shortcut",
+        "sku": "ENG-315",
+        "quantity": 3,
+        "unit_price": 900,
+        "amount": 2700
+      },
+      {
+        "name": "Performance & Page Speed Optimisation",
+        "description": "Image CDN pipeline, bundle splitting, and edge caching rules",
+        "sku": "OPS-501",
+        "quantity": 2,
+        "unit_price": 950,
+        "amount": 1900
+      },
+      {
+        "name": "Accessibility Audit & Remediation",
+        "description": "Keyboard navigation, screen-reader landmarks, and focus management",
+        "sku": "QA-602",
+        "quantity": 2,
+        "unit_price": 800,
+        "amount": 1600
+      },
+      {
+        "name": "Automated End-to-End Test Suite",
+        "description": "Browser checkout journeys, visual regression snapshots, and CI wiring",
+        "sku": "QA-605",
+        "quantity": 3,
+        "unit_price": 850,
+        "amount": 2550
+      },
+      {
+        "name": "Staging Environment & Infrastructure Setup",
+        "description": "Preview deployments, TLS certificates, and log aggregation dashboards",
+        "sku": "OPS-508",
+        "quantity": 2,
+        "unit_price": 950,
+        "amount": 1900
+      },
+      {
+        "name": "Launch Readiness & Load Testing",
+        "description": "Peak traffic simulation (5x seasonal baseline) and runbook handover",
+        "sku": "OPS-512",
+        "quantity": 2,
+        "unit_price": 950,
+        "amount": 1900
+      },
+      {
+        "name": "Team Training & Documentation Handover",
+        "description": "Recorded walkthroughs, authoring guide, and architecture documentation",
+        "sku": "CON-110",
+        "quantity": 1,
+        "unit_price": 850,
+        "amount": 850
+      }
+    ]
+  },
+  "payment": {
+    "bank_name": "Example Commercial Bank",
+    "account_name": "Example Studio Ltd",
+    "sort_code": "00-00-00",
+    "account_number": "00000000",
+    "iban": "GB00 EXMP 0000 0000 0000 00",
+    "url": "https://pay.example.com/invoices/INV-2026-0418"
+  }
+}

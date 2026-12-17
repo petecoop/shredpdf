@@ -88,7 +88,7 @@ func TestNamedTemplates(t *testing.T) {
 	request("POST", "/?template=bill", "invalid", 400)
 	request("GET", "/?template=bill&vars=null", "", 400)
 	request("POST", "/templates/validate?template=bill", "{}", 422)
-	request("POST", "/render/odt?template=bill", `{"test":"X"}`, 200)
+	request("POST", "/render?template=bill", `{"test":"X"}`, 200)
 	request("POST", "/convert/pdf?template=bill", "", 200)
 	copyFrom("../testdata/tablerow.odt")
 	if !strings.Contains(request("POST", "/templates/inspect?template=bill", "", 200).Body.String(), `"items"`) {

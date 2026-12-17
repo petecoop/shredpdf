@@ -3,7 +3,7 @@ package examples
 
 import "embed"
 
-// Files contains invoice, letter and statement pairs.
+// Files contains starter ODT and DOCX templates with matching JSON data.
 //
-//go:embed invoice.odt invoice.json letter.odt letter.json statement.odt statement.json
+//go:embed invoice.odt invoice.json invoice-detailed.docx invoice-detailed.json letter.odt letter.json statement.odt statement.json
 var Files embed.FS

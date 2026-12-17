@@ -42,7 +42,7 @@ func mountPlayground(mux *http.ServeMux, h *handler) {
 			send(w, 404, map[string]string{"error": err.Error()})
 			return
 		}
-		w.Header().Set("Content-Type", shredpdf.MimeType)
+		w.Header().Set("Content-Type", shredpdf.DetectFormat(b).MimeType())
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(b)
 	})
@@ -64,14 +64,13 @@ func mountPlayground(mux *http.ServeMux, h *handler) {
 // maxSample caps one sample file, matching the multipart data limit.
 const maxSample = 4 << 20
 
-// sampleName maps a template name to its sample file, e.g. invoice.odt to
-// invoice.json.
+// sampleName maps a template name to its sample file, e.g. invoice.odt or
+// invoice.docx to invoice.json.
 func sampleName(name string) (string, error) {
-	name, err := templateName(name)
-	if err != nil {
+	if _, err := templateCandidates(name); err != nil {
 		return "", err
 	}
-	return strings.TrimSuffix(name, ".odt") + ".json", nil
+	return trimTemplateExt(name) + ".json", nil
 }
 
 // readSample reads the sample data for one template. It must be a JSON object.
@@ -119,7 +118,7 @@ type templateInfo struct {
 	Sample   bool      `json:"sample,omitempty"` // a matching file exists in the samples folder
 }
 
-// listTemplates returns the .odt files that readNamed can open, sorted by name.
+// listTemplates returns the .odt and .docx files that readNamed can open, sorted by name.
 func (h *handler) listTemplates() ([]templateInfo, error) {
 	entries, err := fs.ReadDir(h.templates, ".")
 	if err != nil {
@@ -128,7 +127,7 @@ func (h *handler) listTemplates() ([]templateInfo, error) {
 	list := []templateInfo{}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".odt") {
+		if strings.HasPrefix(name, ".") || !(strings.HasSuffix(name, ".odt") || strings.HasSuffix(name, ".docx")) {
 			continue
 		}
 		info, err := fs.Stat(h.templates, name) // follows symlinks that stay inside the folder

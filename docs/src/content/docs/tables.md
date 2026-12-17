@@ -15,7 +15,7 @@ An empty array removes the example row. Keep the header outside the repeated row
 
 ## Several rows per item
 
-Use a rows block for a product line followed by optional specifications. Put the following markers in two adjacent Writer rows.
+Use a rows block for a product line followed by optional specifications. Put the following markers in two adjacent table rows.
 
 | First cell | Second cell |
 | --- | --- |
@@ -35,4 +35,4 @@ No recipients
 {% endpage %}
 ```
 
-Put `page` and `endpage` in their own paragraphs. The renderer inserts a page break between iterations. A long letter can naturally span multiple pages. For an explicit break, place `{% pagebreak %}` in its own paragraph. Both features require an expanded automatic styles section, normally present in documents saved by Writer.
+Put `page` and `endpage` in their own paragraphs. The renderer inserts a page break between iterations. A long letter can naturally span multiple pages. For an explicit break, place `{% pagebreak %}` in its own paragraph. In ODT templates, both features require an expanded automatic styles section, normally present in documents saved by Writer.

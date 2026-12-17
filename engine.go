@@ -93,14 +93,24 @@ func (c *compiler) expand(n *node) error {
 		c.budget.calls++
 		c.budget.left -= len(source) + 1
 		var b strings.Builder
-		b.WriteString(`<root xmlns:text="` + textNS + `">`)
-		for line := range strings.SplitSeq(strings.TrimSuffix(strings.ReplaceAll(source, "\r\n", "\n"), "\n"), "\n") {
-			b.WriteString("<text:p xmlns:text=\"" + textNS + "\">")
-			xml.EscapeText(&b, []byte(line))
-			b.WriteString("</text:p>")
+		if c.format == FormatDOCX {
+			b.WriteString(`<root xmlns:w="` + wNS + `">`)
+			for line := range strings.SplitSeq(strings.TrimSuffix(strings.ReplaceAll(source, "\r\n", "\n"), "\n"), "\n") {
+				b.WriteString(`<w:p xmlns:w="` + wNS + `"><w:r><w:t xml:space="preserve">`)
+				xml.EscapeText(&b, []byte(line))
+				b.WriteString(`</w:t></w:r></w:p>`)
+			}
+			b.WriteString("</root>")
+		} else {
+			b.WriteString(`<root xmlns:text="` + textNS + `">`)
+			for line := range strings.SplitSeq(strings.TrimSuffix(strings.ReplaceAll(source, "\r\n", "\n"), "\n"), "\n") {
+				b.WriteString("<text:p xmlns:text=\"" + textNS + "\">")
+				xml.EscapeText(&b, []byte(line))
+				b.WriteString("</text:p>")
+			}
+			b.WriteString("</root>")
 		}
-		b.WriteString("</root>")
-		child := compiler{file: "include " + n.name, registry: c.registry, depth: c.depth + 1, budget: c.budget}
+		child := compiler{file: "include " + n.name, format: c.format, registry: c.registry, depth: c.depth + 1, budget: c.budget}
 		sub, err := child.compile([]byte(b.String()))
 		if err != nil {
 			return err

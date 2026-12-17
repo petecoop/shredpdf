@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const tabs = document.querySelectorAll('[data-view]');
 const format = value => JSON.stringify(value, null, 2);
 const human = key => key.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
-let template, inspection, values, active = 'fields', pdfEnabled = false;
+let template, templateExt = 'odt', inspection, values, active = 'fields', pdfEnabled = false;
 let sourceURL, timer, pending, version = 0, loadID = 0;
 let serverTemplates = [], matches = [], activeChoice = -1, currentTemplate = null;
 function element(tag, parent, text, cls) {
@@ -224,7 +224,7 @@ function invalidate() {
 function changed() {
   invalidate();
   controls(true);
-  if (!pdfEnabled) {status('ODT only');return;}
+  if (!pdfEnabled) {status(templateExt.toUpperCase()+' only');return;}
   if (!$('live').checked) {
     clearPreview('Select Render to refresh the PDF.');
     status('Changes pending');return;
@@ -257,7 +257,7 @@ async function render() {
     doc = next;
     await show();
     if (id !== version) return;
-    $('timing').textContent = [...(res.headers.get('Server-Timing')||'').matchAll(/(odt|pdf);dur=([\d.]+)/g)]
+    $('timing').textContent = [...(res.headers.get('Server-Timing')||'').matchAll(/(odt|docx|pdf);dur=([\d.]+)/g)]
       .map(m=>m[1].toUpperCase()+' '+m[2]+' ms').join('  ·  ');
     status('Preview ready · ' + doc.numPages + (doc.numPages === 1 ? ' page' : ' pages'));
   } catch (e) {
@@ -268,11 +268,12 @@ async function render() {
 async function download(ext) {
   const id = version;
   try {
-    const blob = await (await request('render/'+ext,values)).blob();
+    const route = ext === 'pdf' ? 'render/pdf' : 'render';
+    const blob = await (await request(route,values)).blob();
     if (id!==version) return;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = template.name.replace(/\.odt$/i,'')+'-rendered.'+ext;
+    a.download = template.name.replace(/\.(odt|docx)$/i,'')+'-rendered.'+ext;
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   } catch(e) {if (id===version) status(e.message,true);}
@@ -305,15 +306,16 @@ function drawChoices() {
     li.setAttribute('role', 'option');
     li.setAttribute('aria-selected', String(i === activeChoice));
     li.classList.toggle('current', t.name === currentTemplate);
-    highlight(element('span', li), t.name.replace(/\.odt$/, ''), query);
-    element('small', li, (t.sample ? 'sample · ' : '') + fileSize(t.size));
+    highlight(element('span', li), t.name.replace(/\.(odt|docx)$/i, ''), query);
+    const fmt = /\.docx$/i.test(t.name) ? 'docx · ' : '';
+    element('small', li, fmt + (t.sample ? 'sample · ' : '') + fileSize(t.size));
     li.title = t.name + ' · modified ' + new Date(t.modified).toLocaleString() + (t.sample ? ' · opens with its sample data' : '');
     li.onmousedown = e => e.preventDefault();
     li.onclick = () => chooseTemplate(t.name);
     li.onmousemove = () => { if (activeChoice !== i) { activeChoice = i; markActive(); } };
   });
   if (!matches.length) {
-    const li = element('li', $('choices'), serverTemplates.length ? 'No templates match' : 'No .odt files in the templates folder', 'empty');
+    const li = element('li', $('choices'), serverTemplates.length ? 'No templates match' : 'No .odt or .docx files in the templates folder', 'empty');
     li.setAttribute('aria-disabled', 'true');
   }
   markActive();
@@ -370,9 +372,13 @@ async function openFile(file, serverName = null, sample = null) {
     }
     if (id!==loadID) return;
     template = file;
+    const extMatch = file.name.match(/\.(odt|docx)$/i);
+    templateExt = extMatch ? extMatch[1].toLowerCase() : 'odt';
+    $('file-icon').textContent = templateExt.toUpperCase();
+    $('odt').textContent = 'Save ' + templateExt.toUpperCase();
     $('name').textContent = file.name;
-    $('fileinfo').textContent = 'Drop another .odt here';
-    if (!/\.odt$/i.test(file.name) || file.size>32*1024*1024) throw new Error('Choose an ODT file up to 32 MiB.');
+    $('fileinfo').textContent = 'Drop another .odt or .docx here';
+    if (!extMatch || file.size>32*1024*1024) throw new Error('Choose an ODT or DOCX file up to 32 MiB.');
     const result = await (await request('templates/inspect?ast=1&verbose=1&sample=1')).json();
     if (id!==loadID) return;
     inspection = result;
@@ -380,14 +386,14 @@ async function openFile(file, serverName = null, sample = null) {
     $('original').href = sourceURL = URL.createObjectURL(file);
     $('original').download = file.name;
     $('original').hidden = false;
-    $('fileinfo').textContent = result.variables.length+' fields' + (sample?.data ? ' · sample data' : '') + ' · Drop an ODT to replace';
+    $('fileinfo').textContent = result.variables.length+' fields' + (sample?.data ? ' · sample data' : '') + ' · Drop a template to replace';
     const warnings = [...(result.warnings || []), ...(sample?.error ? [sample.error + ', using generated data'] : [])];
     $('warning').textContent = warnings.join(' · ');
     $('warning').hidden = !warnings.length;
     showTab('fields');controls(true);
     if (pdfEnabled && $('live').checked) render();
     else {
-      clearPreview(pdfEnabled ? 'Select Render to preview.' : 'PDF is disabled. You can still edit, validate and save an ODT.');
+      clearPreview(pdfEnabled ? 'Select Render to preview.' : 'PDF is disabled. You can still edit, validate and save ' + templateExt.toUpperCase() + '.');
       status('Template ready');
     }
   } catch(e) {if(id===loadID){clearPreview(e.message,true);status('Could not open template',true);}}
@@ -440,7 +446,8 @@ new ResizeObserver(() => {
   if (zoom === 'fit') resizeTimer = setTimeout(reshow, 120);
 }).observe($('canvas'));
 $('live').onchange=()=>{if ($('live').checked)render();else clearTimeout(timer);};
-for (const ext of ['odt','pdf']) $(ext).onclick=()=>download(ext);
+$('odt').onclick=()=>download(templateExt);
+$('pdf').onclick=()=>download('pdf');
 window.ondragover=e=>{e.preventDefault();$('overlay').hidden=false;};
 window.ondragleave=e=>{if (!e.relatedTarget)$('overlay').hidden=true;};
 window.ondrop=e=>{e.preventDefault();$('overlay').hidden=true;if(e.dataTransfer.files[0])openFile(e.dataTransfer.files[0]);};

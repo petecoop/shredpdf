@@ -45,8 +45,17 @@ class Worker {
             warm.dispose();
         }
         System.out.println("ready");
-        while ("convert".equals(reader.readLine())) {
-            XComponent doc = desktop.loadComponentFromURL(Path.of("input.odt").toUri().toString(), "_blank", 0,
+        String line;
+        while ((line = reader.readLine()) != null) {
+            String inputName;
+            if ("convert".equals(line) || "convert odt".equals(line)) {
+                inputName = "input.odt";
+            } else if ("convert docx".equals(line)) {
+                inputName = "input.docx";
+            } else {
+                break;
+            }
+            XComponent doc = desktop.loadComponentFromURL(Path.of(inputName).toUri().toString(), "_blank", 0,
                 new PropertyValue[] {prop("Hidden", true), prop("ReadOnly", true),
                     prop("MacroExecutionMode", com.sun.star.document.MacroExecMode.NEVER_EXECUTE),
                     prop("UpdateDocMode", com.sun.star.document.UpdateDocMode.NO_UPDATE)});

@@ -39,11 +39,11 @@ func versionString() string {
 	return "(devel)"
 }
 
-const usage = `Usage: shredpdf <command> [file.odt] [options]
-  inspect   file.odt [--verbose] [--sample]
-  validate  file.odt [--strict] [--data data.json] [--schema schema.json]
-  render    file.odt [--strict] --data data.json --output result.odt|result.pdf
-  convert   file.odt --output result.pdf
+const usage = `Usage: shredpdf <command> [file.odt|file.docx] [options]
+  inspect   file.odt|file.docx [--verbose] [--sample]
+  validate  file.odt|file.docx [--strict] [--data data.json] [--schema schema.json]
+  render    file.odt|file.docx [--strict] --data data.json --output result.odt|result.docx|result.pdf
+  convert   file.odt|file.docx --output result.pdf
   version
   serve     [--strict] [--no-uploads] [--no-convert] [--max-concurrent 8] [--queue-timeout 30s] [--render-timeout 30s] [--addr 127.0.0.1:8080] [--templates DIR] [--workers 1] [--no-pdf] [--playground] [--samples DIR] [--docs] [--includes DIR] [--log-format text|json]
 Use - for JSON on stdin. Run shredpdf serve --help for pool options.`
@@ -99,14 +99,14 @@ func run(ctx context.Context, args []string) error {
 	flags.StringVar(&cfg.docsProxy, "docs-proxy", "", "development: serve /docs/ from a running docs dev server at this URL")
 	includes := flags.String("includes", "", "trusted directory of .txt template fragments")
 	flags.StringVar(&cfg.addr, "addr", "127.0.0.1:8080", "HTTP listen address")
-	flags.StringVar(&cfg.templates, "templates", "", "directory of named ODT templates (disabled by default)")
+	flags.StringVar(&cfg.templates, "templates", "", "directory of named ODT/DOCX templates (disabled by default)")
 	flags.StringVar(&cfg.samples, "samples", "", "playground: directory of JSON sample data named like the templates, e.g. invoice.json")
 	flags.BoolVar(&cfg.strict, "strict", false, "validate data and check selected expressions while rendering")
 	flags.BoolVar(&cfg.noUploads, "no-uploads", false, "accept named templates only")
 	flags.BoolVar(&cfg.noConvert, "no-convert", false, "disable the direct PDF conversion endpoint")
 	flags.IntVar(&cfg.maxConcurrent, "max-concurrent", server.DefaultMaxConcurrent, "maximum active document requests")
 	flags.DurationVar(&cfg.queueTimeout, "queue-timeout", server.DefaultQueueTimeout, "maximum wait for a document request slot")
-	flags.DurationVar(&cfg.renderTimeout, "render-timeout", 30*time.Second, "time limit for ODT rendering")
+	flags.DurationVar(&cfg.renderTimeout, "render-timeout", 30*time.Second, "time limit for template rendering")
 	flags.BoolVar(&cfg.noPDF, "no-pdf", false, "disable PDF service")
 	flags.StringVar(&cfg.logFormat, "log-format", "text", "server log format: text or json")
 	schemaPath := flags.String("schema", "", "available input schema JSON path")
@@ -206,13 +206,16 @@ func run(ctx context.Context, args []string) error {
 			fmt.Println("OK")
 			return nil
 		case "render":
+			if outExt != ".pdf" && outExt != t.Format().Ext() {
+				return fmt.Errorf("cannot save %s template as %s", t.Format(), outExt)
+			}
 			doc, err = render()
 			if err != nil {
 				return err
 			}
 		}
 	}
-	if outExt == ".odt" && cmd == "render" {
+	if (outExt == ".odt" || outExt == ".docx") && cmd == "render" {
 		return doc.Save(*output)
 	}
 	return exportPDF(ctx, cfg.pool, doc, *output)
@@ -281,7 +284,7 @@ func readBoundedArchive(path string) ([]byte, error) {
 
 func validateOutput(cmd, inputPath, outputPath string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(outputPath))
-	if ext != ".pdf" && !(ext == ".odt" && cmd == "render") {
+	if ext != ".pdf" && !((ext == ".odt" || ext == ".docx") && cmd == "render") {
 		return "", errors.New(usage)
 	}
 	if a, err := os.Stat(inputPath); err == nil {

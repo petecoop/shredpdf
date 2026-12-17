@@ -3,7 +3,7 @@ title: HTTP API
 description: Reference for every ShredPDF HTTP endpoint, with request formats, responses and errors.
 ---
 
-The HTTP API inspects, validates and renders templates. To start a server, see [Running the server](/server/). The examples use `http://127.0.0.1:18081` and a template called `invoice.odt` in the templates folder.
+The HTTP API inspects, validates and renders `.odt` and `.docx` templates. To start a server, see [Running the server](/server/). The examples use `http://127.0.0.1:18081` and a template called `invoice` (`.odt` or `.docx`) in the templates folder.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -11,7 +11,7 @@ The HTTP API inspects, validates and renders templates. To start a server, see [
 | [`GET /ready`](#get-ready) | Worker readiness |
 | [`POST /templates/inspect`](#post-templatesinspect) | A template's variables and the JSON Schema of its input |
 | [`POST /templates/validate`](#post-templatesvalidate) | Whether a template compiles and the data matches it |
-| [`POST /render/odt`](#post-renderodt) | The filled template as an ODT |
+| [`POST /render`](#post-render) | The filled template in its native format (`.odt` or `.docx`) |
 | [`POST /render/pdf`](#post-renderpdf) | The filled template as a PDF |
 | [`POST /convert/pdf`](#post-convertpdf) | A document converted to PDF without filling it |
 | [`GET` or `POST /`](#get-or-post-) | The filled template as an inline PDF |
@@ -22,7 +22,7 @@ Every endpoint except `/health` and `/ready` needs a template. Send either a nam
 
 ### Named template
 
-Pass the file name in the `template` query parameter, with or without `.odt`. Send the data as a JSON object in the request body.
+Pass the file name in the `template` query parameter, with or without `.odt` or `.docx`. Send the data as a JSON object in the request body.
 
 ```sh
 curl -fsS 'http://127.0.0.1:18081/render/pdf?template=invoice' \
@@ -41,12 +41,12 @@ Send `multipart/form-data` with the following fields and leave out the `template
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `template` | File | The `.odt` template |
+| `template` | File | The `.odt` or `.docx` template |
 | `data` | String | JSON object to fill the template with. Optional. |
 | `schema` | String | JSON Schema of the data your application provides. Only used by `/templates/validate`. |
 
 ```sh
-curl -fsS -F template=@invoice.odt -F 'data=<invoice.json' \
+curl -fsS -F template=@invoice.docx -F 'data=<invoice.json' \
   http://127.0.0.1:18081/render/pdf -o invoice.pdf
 ```
 
@@ -117,7 +117,7 @@ Add `verbose=1` to include source locations. For example, the following request 
 curl -fsS -X POST 'http://127.0.0.1:18081/templates/inspect?template=invoice&verbose=1'
 ```
 
-Add `ast=1` to also return the parsed template as `ast`. It's keyed by XML part, such as `content.xml` and `styles.xml`. Each node has a `kind` and, depending on the kind, a `name`, `value`, `expression`, `children` and `otherwise` (the else branch). Use `ast=1&verbose=1` to include each node’s `location` where available. Errors still include source locations when available, even without `verbose`.
+Add `ast=1` to also return the parsed template as `ast`. It's keyed by XML part, such as `content.xml` and `styles.xml` for ODT or `word/document.xml` and `word/header*.xml` for DOCX. Each node has a `kind` and, depending on the kind, a `name`, `value`, `expression`, `children` and `otherwise` (the else branch). Use `ast=1&verbose=1` to include each node’s `location` where available. Errors still include source locations when available, even without `verbose`.
 
 ## POST /templates/validate
 
@@ -138,7 +138,7 @@ Checks that a template compiles. It also checks data or a schema against the tem
 - **With a `schema` field:** checks that every value the template reads exists in your application's schema with a compatible type. Use it to catch a template that refers to a field your application doesn't provide. Send it as a multipart field.
 
 ```sh
-curl -fsS -F template=@invoice.odt -F 'data=<invoice.json' \
+curl -fsS -F template=@invoice.docx -F 'data=<invoice.json' \
   http://127.0.0.1:18081/templates/validate
 ```
 
@@ -151,28 +151,28 @@ curl -fsS 'http://127.0.0.1:18081/templates/validate?template=invoice&strict=1' 
   -H 'Content-Type: application/json' --data-binary @invoice.json
 ```
 
-Strict validation renders in memory and discards the ODT. Registered callbacks run. No PDF worker is used. Validation without data still checks compilation and any supplied schema.
+Strict validation renders in memory and discards the rendered document. Registered callbacks run. No PDF worker is used. Validation without data still checks compilation and any supplied schema.
 
-## POST /render/odt
+## POST /render
 
-Fills the template with the data and returns the document as `application/vnd.oasis.opendocument.text`. By default, missing paths render as empty text. Validate first if you need to reject incomplete data.
+Fills the template with the data and returns the document in its native format (`application/vnd.oasis.opendocument.text` for ODT, or `application/vnd.openxmlformats-officedocument.wordprocessingml.document` for DOCX). By default, missing paths render as empty text. Validate first if you need to reject incomplete data.
 
 ```sh
-curl -fsS 'http://127.0.0.1:18081/render/odt?template=invoice' \
+curl -fsS 'http://127.0.0.1:18081/render?template=invoice' \
   -H 'Content-Type: application/json' \
   --data-binary @invoice.json -o invoice.odt
 ```
 
 ## POST /render/pdf
 
-Works like `/render/odt` and returns `application/pdf`. Returns `503` if the server runs with `--no-pdf`.
+Works like `/render` and returns `application/pdf`. Returns `503` if the server runs with `--no-pdf`.
 
 ## POST /convert/pdf
 
-Disabled with `--no-convert` (returns `404`). Converts a document to PDF as it is, without reading template tags or data. Use it for ODT files your application has already filled or edited. The file still goes through the [archive limits](#limits).
+Disabled with `--no-convert` (returns `404`). Converts a document to PDF as it is, without reading template tags or data. Use it for `.odt` or `.docx` files your application has already filled or edited. The file still goes through the [archive limits](#limits).
 
 ```sh
-curl -fsS -F template=@letter.odt http://127.0.0.1:18081/convert/pdf -o letter.pdf
+curl -fsS -F template=@letter.docx http://127.0.0.1:18081/convert/pdf -o letter.pdf
 ```
 
 ## GET or POST /
@@ -190,7 +190,7 @@ curl -fsSG 'http://127.0.0.1:18081/' --data-urlencode 'template=invoice' \
 
 ## Responses and errors
 
-Successful document responses include `Cache-Control: no-store` and a `Server-Timing` header. `odt` is the render time in milliseconds and `pdf` is the conversion time.
+Successful document responses include `Cache-Control: no-store` and a `Server-Timing` header. `odt` or `docx` is the render time in milliseconds and `pdf` is the conversion time.
 
 Errors return JSON with an `error` message, such as `{"error": "template unavailable"}`.
 
@@ -198,7 +198,7 @@ Errors return JSON with an `error` message, such as `{"error": "template unavail
 | --- | --- |
 | `400` | Malformed request, missing or unknown template, both an upload and a template name, data that isn't a JSON object, or an upload over the size limit |
 | `422` | The template doesn't compile, validation failed, or rendering failed |
-| `504` | ODT rendering or PDF conversion exceeded its deadline |
+| `504` | Template rendering or PDF conversion exceeded its deadline |
 | `502` | Other PDF conversion failure |
 | `503` | The [request queue](/server/#request-queue) timed out, PDF export is disabled or unavailable, or `/ready` has no warmed PDF worker |
 
@@ -207,7 +207,7 @@ Errors return JSON with an `error` message, such as `{"error": "template unavail
 | Limit | Value |
 | --- | --- |
 | Template size | 32 MiB |
-| Files in the ODT archive | 2,048 |
+| Files in the document archive | 2,048 |
 | Uncompressed archive size | 64 MiB |
 | Loop iterations per render | 100,000 in total |
 | Rendered document size | 64 MiB uncompressed |

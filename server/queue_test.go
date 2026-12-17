@@ -42,7 +42,7 @@ func TestRequestQueue(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				body := strings.NewReader(`{"test":"queued"}`)
-				req := httptest.NewRequestWithContext(ctx, "POST", "/render/odt?template=basic-template", body)
+				req := httptest.NewRequestWithContext(ctx, "POST", "/render?template=basic-template", body)
 				second := httptest.NewRecorder()
 				done := make(chan struct{})
 				go func() { defer close(done); h.ServeHTTP(second, req) }()

@@ -1,6 +1,6 @@
 ---
 title: Go library
-description: Compile once, inspect inputs, render ODT files and export PDFs.
+description: Compile once, inspect inputs, render .odt and .docx files and export PDFs.
 ---
 
 ## Add the module
@@ -22,7 +22,7 @@ import (
 )
 
 func Letter(ctx context.Context, data any) (shredpdf.Document, error) {
-    t, err := shredpdf.Open("letter.odt")
+    t, err := shredpdf.Open("letter.docx") // or letter.odt
     if err != nil {
         return nil, err
     }
@@ -33,7 +33,7 @@ func Letter(ctx context.Context, data any) (shredpdf.Document, error) {
 }
 ```
 
-Use `shredpdf.Compile(upload)` for a byte slice. Reuse the returned template across requests and goroutines. Compilation takes a copy of the archive. A document is a byte slice with a `Save(path)` method. The MIME type is `shredpdf.MimeType`.
+Use `shredpdf.Compile(upload)` for a byte slice (`.odt` or `.docx`). Reuse the returned template across requests and goroutines. Compilation takes a copy of the archive. A document is a byte slice with `Save(path)` and `Format()` methods. Use `t.Format().MimeType()` (or `shredpdf.MimeType` / `shredpdf.DocxMimeType`) for the HTTP `Content-Type`.
 
 Templates accept JSON-compatible maps and structs. Use JSON tags to match field names. Input numbers become float64. `Render(data)` uses a background context. Rendering does not implicitly validate missing fields.
 
@@ -61,11 +61,11 @@ Treat the compact fields as the public interface and ignore unknown keys. There 
 Use `inspect --sample` to write just the starter JSON to a file. Edit the values, then validate the result.
 
 ```sh
-shredpdf inspect invoice.odt --sample > invoice-input.json
-shredpdf validate invoice.odt --data invoice-input.json --strict
+shredpdf inspect invoice-detailed.docx --sample > invoice-input.json
+shredpdf validate invoice-detailed.docx --data invoice-input.json --strict
 ```
 
-For complete examples, import `github.com/petecoop/shredpdf/examples`. Call `examples.Files.ReadFile("letter.odt")` and `examples.Files.ReadFile("letter.json")` to read a matching pair. The embedded filesystem also contains `invoice` and `statement` pairs.
+For complete examples, import `github.com/petecoop/shredpdf/examples`. Call `examples.Files.ReadFile("invoice-detailed.docx")` and `examples.Files.ReadFile("invoice-detailed.json")` (or `letter.odt` / `letter.json`) to read a matching pair. The embedded filesystem contains `invoice.odt`, `invoice-detailed.docx`, `letter.odt` and `statement.odt` pairs.
 
 ## Handle errors
 
@@ -97,7 +97,7 @@ Call this for a failed operation after handling caller cancellation (`context.Ca
 
 ## PDF export
 
-Create one pool at application startup and reuse it across requests. Pass it to `doc.PDF(requestCtx, pool)` or use `pool.Convert(requestCtx, odtBytes)` directly. A custom `shredpdf.Converter` implements `Convert(context.Context, []byte) ([]byte, error)`.
+Create one pool at application startup and reuse it across requests. Pass it to `doc.PDF(requestCtx, pool)` or use `pool.Convert(requestCtx, docBytes)` directly for `.odt` or `.docx` bytes. A custom `shredpdf.Converter` implements `Convert(context.Context, []byte) ([]byte, error)`.
 
 ```go
 // In the application startup function, before accepting requests.

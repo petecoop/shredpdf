@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -109,7 +108,7 @@ func NewHandler(o Options) http.Handler {
 		}
 		send(w, status, map[string]bool{"ready": ready})
 	})
-	for _, path := range []string{"/templates/inspect", "/templates/validate", "/render/odt", "/render/pdf", "/convert/pdf"} {
+	for _, path := range []string{"/templates/inspect", "/templates/validate", "/render", "/render/pdf", "/convert/pdf"} {
 		if o.NoConvert && path == "/convert/pdf" {
 			continue
 		}
@@ -331,12 +330,13 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		h.handleValidate(w, in, t, data, strict, render, fail)
 		return
 	}
-	needsPDF := r.URL.Path != "/render/odt"
+	needsPDF := r.URL.Path != "/render"
 	if needsPDF && h.converter == nil {
 		fail(503, errors.New("PDF conversion disabled"))
 		return
 	}
 	var timings []string
+	contentType := shredpdf.MimeType
 	if r.URL.Path != "/convert/pdf" {
 		started := time.Now()
 		b, err = render()
@@ -344,9 +344,9 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 			fail(422, err)
 			return
 		}
-		timings = append(timings, fmt.Sprintf("odt;dur=%.2f", float64(time.Since(started))/float64(time.Millisecond)))
+		timings = append(timings, fmt.Sprintf("%s;dur=%.2f", t.Format(), float64(time.Since(started))/float64(time.Millisecond)))
+		contentType = t.Format().MimeType()
 	}
-	contentType := shredpdf.MimeType
 	if needsPDF {
 		started := time.Now()
 		b, err = h.converter.Convert(r.Context(), b)
@@ -368,7 +368,7 @@ func (h *handler) execute(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Server-Timing", timing)
 	}
 	if legacy {
-		name := strings.TrimSuffix(r.URL.Query().Get("template"), ".odt")
+		name := trimTemplateExt(r.URL.Query().Get("template"))
 		if name == "" {
 			name = "document"
 		}

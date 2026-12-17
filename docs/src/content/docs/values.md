@@ -152,7 +152,7 @@ Use global dotted paths. Field types are text, string, number, boolean, date, im
 {{ subtotal | number(2) }}
 ```
 
-Assignments affect following expressions in the current scope. Each loop iteration and conditional branch gets its own scope. The body and the styles part containing headers and footers are evaluated separately. Local names do not become form fields.
+Assignments affect following expressions in the current scope. Each loop iteration and conditional branch gets its own scope. The document body and separate parts containing headers and footers (`styles.xml` in ODT, `word/header*.xml` and `word/footer*.xml` in DOCX) are evaluated separately. Local names do not become form fields.
 
 ## Add a comment
 

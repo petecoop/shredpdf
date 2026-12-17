@@ -3,7 +3,7 @@ title: Installation
 description: Install ShredPDF as a Docker image, a prebuilt binary, with go install or as a Go library.
 ---
 
-ShredPDF ships as a single `shredpdf` binary. It inspects, validates and renders ODT templates without other software. PDF export also needs LibreOffice and Java. The Docker image bundles them.
+ShredPDF ships as a single `shredpdf` binary. It inspects, validates and renders `.odt` and `.docx` templates without other software. PDF export also needs LibreOffice and Java. The Docker image bundles them.
 
 | You want to | Install |
 | --- | --- |

@@ -48,7 +48,7 @@ func NewEngine() (*shredpdf.Engine, error) {
 }
 ```
 
-Call `e.Open(path)` or `e.Compile(bytes)` on the configured engine. The following Writer text uses all three extensions.
+Call `e.Open(path)` or `e.Compile(bytes)` on the configured engine. The following template text uses all three extensions.
 
 ```text
 {{ company() }}
@@ -79,7 +79,7 @@ Thank you, {{ customer.name }}.
 ```
 
 ```sh
-shredpdf render contract.odt --includes fragments --data contract.json --output signed.odt
+shredpdf render contract.docx --includes fragments --data contract.json --output signed.docx
 shredpdf serve --playground --includes fragments
 ```
 

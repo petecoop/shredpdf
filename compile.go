@@ -24,10 +24,12 @@ type node struct {
 }
 type compiler struct {
 	registry
+	format                                 Format
 	depth                                  int
 	budget                                 *includeBudget
 	file                                   string
 	paragraphs, tables, rows, cells, count int
+	maxDocPrID                             int
 }
 
 func (c *compiler) loc() string {
@@ -62,46 +64,99 @@ func (c *compiler) compile(data []byte) (*node, error) {
 				roots++
 			}
 			n.kind = "xml"
-			switch v.Name.Space {
-			case "urn:oasis:names:tc:opendocument:xmlns:office:1.0":
-				if v.Name.Local == "automatic-styles" {
-					n.kind = "automatic-styles"
-				}
-			case textNS:
-				switch v.Name.Local {
-				case "span":
-					n.kind = "span"
-				case "p", "h":
-					c.paragraphs++
-					n.kind = "paragraph"
-					n.loc = c.loc()
-				case "s":
-					count := 1
+			if c.format == FormatDOCX {
+				if v.Name.Local == "docPr" || v.Name.Local == "cNvPr" {
 					for _, a := range v.Attr {
-						if a.Name.Local == "c" {
-							count, _ = strconv.Atoi(a.Value)
+						if a.Name.Local == "id" {
+							if id, err := strconv.Atoi(a.Value); err == nil && id > c.maxDocPrID {
+								c.maxDocPrID = id
+							}
 						}
 					}
-					if count < 1 || count > 4096 {
-						return nil, fmt.Errorf("invalid space count")
-					}
-					n.kind = "space"
-					n.name = strconv.Itoa(count)
-				case "tab", "line-break":
-					n.kind = "space"
-					n.name = "1"
 				}
-			case tableNS:
-				switch v.Name.Local {
-				case "table":
-					c.tables++
-					c.rows = 0
-				case "table-row":
-					c.rows++
-					c.cells = 0
-					n.kind = "row"
-				case "table-cell":
-					c.cells++
+				if isWordNS(v.Name.Space) {
+					switch v.Name.Local {
+					case "p":
+						c.paragraphs++
+						n.kind = "paragraph"
+						n.loc = c.loc()
+					case "pPr":
+						n.kind = "pPr"
+					case "r":
+						n.kind = "run"
+					case "rPr":
+						n.kind = "rPr"
+					case "t":
+						n.kind = "wtext"
+					case "proofErr":
+						n.kind = "proofErr"
+					case "tab", "cr":
+						n.kind = "space"
+						n.name = "1"
+					case "br":
+						brType := ""
+						for _, a := range v.Attr {
+							if a.Name.Local == "type" {
+								brType = a.Value
+							}
+						}
+						if brType == "" || brType == "textWrapping" {
+							n.kind = "space"
+							n.name = "1"
+						}
+					case "tbl":
+						c.tables++
+						c.rows = 0
+					case "tr":
+						c.rows++
+						c.cells = 0
+						n.kind = "row"
+					case "tc":
+						c.cells++
+					}
+				}
+			} else {
+				switch v.Name.Space {
+				case "urn:oasis:names:tc:opendocument:xmlns:office:1.0":
+					if v.Name.Local == "automatic-styles" {
+						n.kind = "automatic-styles"
+					}
+				case textNS:
+					switch v.Name.Local {
+					case "span":
+						n.kind = "span"
+					case "p", "h":
+						c.paragraphs++
+						n.kind = "paragraph"
+						n.loc = c.loc()
+					case "s":
+						count := 1
+						for _, a := range v.Attr {
+							if a.Name.Local == "c" {
+								count, _ = strconv.Atoi(a.Value)
+							}
+						}
+						if count < 1 || count > 4096 {
+							return nil, fmt.Errorf("invalid space count")
+						}
+						n.kind = "space"
+						n.name = strconv.Itoa(count)
+					case "tab", "line-break":
+						n.kind = "space"
+						n.name = "1"
+					}
+				case tableNS:
+					switch v.Name.Local {
+					case "table":
+						c.tables++
+						c.rows = 0
+					case "table-row":
+						c.rows++
+						c.cells = 0
+						n.kind = "row"
+					case "table-cell":
+						c.cells++
+					}
 				}
 			}
 			stack = append(stack, n)
@@ -113,8 +168,10 @@ func (c *compiler) compile(data []byte) (*node, error) {
 			if len(stack) == 1 && strings.TrimSpace(string(v)) != "" {
 				return nil, fmt.Errorf("text outside root")
 			}
-			n.kind = "text"
-			n.name = string(v)
+			if c.format != FormatDOCX || parent.kind == "wtext" {
+				n.kind = "text"
+				n.name = string(v)
+			}
 		}
 		parent.children = append(parent.children, n)
 	}
@@ -145,7 +202,11 @@ func (c *compiler) compile(data []byte) (*node, error) {
 		}
 		if n.kind == "pagebreak" {
 			needBreak = true
-			n.raw = pageBreakXML
+			if c.format == FormatDOCX {
+				n.raw = docxPageBreakXML
+			} else {
+				n.raw = pageBreakXML
+			}
 		}
 		for _, x := range n.children {
 			visit(x)
@@ -155,7 +216,7 @@ func (c *compiler) compile(data []byte) (*node, error) {
 		}
 	}
 	visit(root)
-	if needBreak {
+	if needBreak && c.format != FormatDOCX {
 		if styles == nil || styles.end == "" {
 			return nil, fmt.Errorf("pagebreak requires automatic styles")
 		}
@@ -173,7 +234,7 @@ func collect(n *node, b *strings.Builder, runs *[]run) error {
 	for _, x := range n.children {
 		start := b.Len()
 		switch x.kind {
-		case "paragraph", "row":
+		case "paragraph", "row", "pPr", "rPr", "proofErr":
 			continue
 		case "text":
 			b.WriteString(x.name)
@@ -347,38 +408,40 @@ func literal(s string) *node {
 	xml.EscapeText(&b, []byte(s))
 	return &node{kind: "raw", raw: b.String()}
 }
-func (c *compiler) paragraph(p, row *node) error {
+func (c *compiler) paragraph(p, row *node) (bool, error) {
 	var b strings.Builder
 	var runs []run
 	if err := collect(p, &b, &runs); err != nil {
-		return err
+		return false, err
 	}
 	s := b.String()
 	cursor, idx := 0, 0
+	touched := false
 	// Patch only affected runs. Delimiters, identifiers and operators may each span several nodes.
 	for cursor < len(s) {
 		m := markers.FindStringIndex(s[cursor:])
 		if m == nil {
 			break
 		}
+		touched = true
 		start := cursor + m[0]
 		t, size, err := c.token(s[start:])
 		if err != nil {
-			return fmt.Errorf("%s: %w", p.loc, err)
+			return false, fmt.Errorf("%s: %w", p.loc, err)
 		}
 		t.loc = p.loc
 		end := start + size
 		switch t.kind {
 		case "rows", "endrows":
 			if row == nil {
-				return fmt.Errorf("%s: %s outside a row", p.loc, t.kind)
+				return false, fmt.Errorf("%s: %s outside a row", p.loc, t.kind)
 			}
 			target := &row.rowStart
 			if t.kind == "endrows" {
 				target = &row.rowEnd
 			}
 			if *target != nil {
-				return fmt.Errorf("%s: duplicate %s", p.loc, t.kind)
+				return false, fmt.Errorf("%s: duplicate %s", p.loc, t.kind)
 			}
 			*target = t
 			t = nil
@@ -388,10 +451,10 @@ func (c *compiler) paragraph(p, row *node) error {
 				target = p
 			}
 			if target == nil {
-				return fmt.Errorf("%s: row directive outside table", p.loc)
+				return false, fmt.Errorf("%s: row directive outside table", p.loc)
 			}
 			if target.value != nil {
-				return fmt.Errorf("%s: duplicate structural directive", p.loc)
+				return false, fmt.Errorf("%s: duplicate structural directive", p.loc)
 			}
 			target.value = t.value
 			target.name = t.name
@@ -399,14 +462,14 @@ func (c *compiler) paragraph(p, row *node) error {
 			t = nil
 		case "field", "pagebreak", "include", "page", "endpage":
 			if strings.TrimSpace(s[:start]) != "" || strings.TrimSpace(s[end:]) != "" {
-				return fmt.Errorf("%s: %s needs its own paragraph", p.loc, t.kind)
+				return false, fmt.Errorf("%s: %s needs its own paragraph", p.loc, t.kind)
 			}
 			*p = *t
-			return nil
+			return true, nil
 		case "if", "elseif", "for", "empty", "else", "endif", "endfor", "set", "comment":
 			if strings.TrimSpace(s[:start]) == "" && strings.TrimSpace(s[end:]) == "" {
 				*p = *t
-				return nil
+				return true, nil
 			}
 		}
 		for idx < len(runs) && runs[idx].end <= start {
@@ -442,7 +505,7 @@ func (c *compiler) paragraph(p, row *node) error {
 			r.n.children = append(r.n.children, literal(s[r.start:r.end]))
 		}
 	}
-	return nil
+	return touched, nil
 }
 func (c *compiler) prepare(n, row *node) error {
 	if n.kind == "row" {
@@ -452,11 +515,18 @@ func (c *compiler) prepare(n, row *node) error {
 	for _, x := range n.children {
 		var before, after []*node
 		if x.kind == "paragraph" {
-			if err := c.paragraph(x, row); err != nil {
+			touched, err := c.paragraph(x, row)
+			if err != nil {
 				return err
 			}
 			if x.kind == "paragraph" {
-				before, after = edges(x)
+				if c.format == FormatDOCX {
+					if touched {
+						before, after = edgesDocx(x)
+					}
+				} else {
+					before, after = edges(x)
+				}
 			}
 		}
 		if err := c.prepare(x, row); err != nil {

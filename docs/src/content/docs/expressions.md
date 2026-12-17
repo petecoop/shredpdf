@@ -18,7 +18,7 @@ Use `{{ expression }}` to print a value. Use the same expressions in `if`, `set`
 
 - Names start with an ASCII letter or underscore and can contain digits. Quoted keys preserve punctuation, spaces and dots. A quoted `"0"` is an object key.
 - An unquoted numeric index is a non-negative integer starting at zero. Missing keys and out-of-range indexes produce null. Indexes on paths are literal. For a computed collection, assign it with `set` before indexing it.
-- Literals include `true`, `false`, `null`, decimal numbers, single- or double-quoted strings and arrays such as `["paid", "settled"]`. Escape a matching quote or backslash with a backslash. Writer’s curly quotes work as delimiters.
+- Literals include `true`, `false`, `null`, decimal numbers, single- or double-quoted strings and arrays such as `["paid", "settled"]`. Escape a matching quote or backslash with a backslash. Typographic curly quotes from Word or Writer work as delimiters.
 - Print a scalar (text, number, boolean or null). Use `join` or a loop for arrays. Read a property of an object before printing it.
 - To print the delimiters themselves, use `{{ "{{" }}` and `{{ "}}" }}`. Tags must fit within one paragraph. An expression may contain up to 256 tokens.
 
@@ -70,7 +70,7 @@ Equality is case-sensitive and distinguishes types. `"1" == 1` is false. Arithme
 
 Assignments are visible to later expressions in the same scope. A branch or loop iteration can shadow an outer name. The previous binding returns after that scope ends. `loop`, `true`, `false`, `null`, `and`, `or`, `not` and `in` are reserved for local bindings.
 
-`inspect` infers a shared schema for array items. It cannot guarantee an index exists or predict which branch, filter or group will run. Declare important input fields explicitly. `validate --data` checks the schema. Add `--strict` to also render the ODT in memory and catch errors in the selected branches.
+`inspect` infers a shared schema for array items. It cannot guarantee an index exists or predict which branch, filter or group will run. Declare important input fields explicitly. `validate --data` checks the schema. Add `--strict` to also render the template in memory and catch errors in the selected branches.
 
 ## Common errors
 
@@ -82,4 +82,4 @@ Assignments are visible to later expressions in the same scope. A branch or loop
 | `missing value` | Supply the selected field, use a fallback or mark a genuinely optional field with `required=false`. |
 | `unknown filter` | Check the spelling and which filters are available in your editor. |
 
-For a location such as `content.xml paragraph 13 (table 1, row 2, cell 3)`, start with the table and cell. Paragraph counts include headings and paragraphs inside tables. Headers and footers usually live in `styles.xml`.
+For a location such as `word/document.xml paragraph 13 (table 1, row 2, cell 3)` (or `content.xml` in ODT), start with the table and cell. Paragraph counts include headings and paragraphs inside tables. Headers and footers live in `word/header*.xml` / `word/footer*.xml` for DOCX and `styles.xml` for ODT.

@@ -19,13 +19,13 @@
     <kbd aria-hidden="true">/</kbd>
     <ul id="choices" role="listbox" aria-label="Templates" hidden></ul>
    </div>
-   <a id="docs" class="button" href="../docs/" target="_blank" rel="noopener" hidden>Docs</a><button id="example">Load example</button><label class="button primary" for="pick">Open template</label><input id="pick" type="file" accept=".odt" class="hidden-input"></div>
+   <a id="docs" class="button" href="../docs/" target="_blank" rel="noopener" hidden>Docs</a><button id="example">Load example</button><label class="button primary" for="pick">Open template</label><input id="pick" type="file" accept=".odt,.docx" class="hidden-input"></div>
 </header>
 <main>
  <section class="editor">
   <div id="drop">
-   <div class="file-icon">ODT</div>
-   <div><strong id="name">Choose a template</strong><small id="fileinfo">Drop a Writer document here</small></div>
+   <div class="file-icon" id="file-icon">ODT</div>
+   <div><strong id="name">Choose a template</strong><small id="fileinfo">Drop an ODT or DOCX document here</small></div>
    <a id="original" hidden>Source</a>
   </div>
   <nav aria-label="Editor"><button data-view="fields" aria-pressed="true">Fields</button><button data-view="json">JSON</button><button data-view="schema">Schema</button><button data-view="ast">AST</button></nav>
@@ -44,6 +44,6 @@
   <footer><span id="status" role="status">Connecting</span><div class="zoom" id="zoom" hidden><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" title="Fit to width">Fit</button><button id="zoom-in" aria-label="Zoom in">+</button></div><span id="timing"></span></footer>
  </section>
 </main>
-<div id="overlay" hidden>Drop an ODT template to open it</div>
+<div id="overlay" hidden>Drop an ODT or DOCX template to open it</div>
 </body>
 </html>

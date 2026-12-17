@@ -33,10 +33,10 @@ func TestRoutes(t *testing.T) {
 		{"/templates/inspect", "", 200, `"path":"test"`},
 		{"/templates/validate", "{}", 422, "required"},
 		{"/templates/validate", `{"test":"A"}`, 200, "valid"},
-		{"/render/odt", `{"test":"A"}`, 200, "PK"},
+		{"/render", `{"test":"A"}`, 200, "PK"},
 		{"/render/pdf", `{"test":"A"}`, 200, "%PDF"},
 		{"/convert/pdf", "", 200, "%PDF"},
-		{"/render/odt", "{", 400, "error"},
+		{"/render", "{", 400, "error"},
 	} {
 		var b bytes.Buffer
 		m := multipart.NewWriter(&b)
@@ -106,9 +106,9 @@ func TestServerControls(t *testing.T) {
 	}{
 		{"GET", "/health", "", 200}, {"GET", "/ready", "", 503},
 		{"POST", "/convert/pdf?template=basic-template", "", 404},
-		{"POST", "/render/odt?template=basic-template&strict=false", "{}", 422},
-		{"POST", "/render/odt?template=basic-template", `{"test":"OK"}`, 200},
-		{"POST", "/render/odt?template=basic-template&strict=bad", "{}", 400},
+		{"POST", "/render?template=basic-template&strict=false", "{}", 422},
+		{"POST", "/render?template=basic-template", `{"test":"OK"}`, 200},
+		{"POST", "/render?template=basic-template&strict=bad", "{}", 400},
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body)))
@@ -145,7 +145,7 @@ func TestServerControls(t *testing.T) {
 func TestRenderTimeout(t *testing.T) {
 	h := NewHandler(Options{Templates: os.DirFS("../testdata"), RenderTimeout: time.Nanosecond})
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/render/odt?template=basic-template", nil))
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/render?template=basic-template", nil))
 	if rec.Code != 504 {
 		t.Fatal(rec.Code)
 	}
@@ -175,7 +175,7 @@ func TestInspectionSampleAndValidation(t *testing.T) {
 	}{
 		{"/templates/inspect?template=invoice&sample=1", "", `"sample":{`, 200},
 		{"/templates/validate?template=invoice", "{}", `"errors":[{"path":"$.customer","message":"is required"},{"path":"$.invoice.date"`, 422},
-		{"/render/odt?template=invoice&strict=true", "{}", `"errors":[{"path":"$.customer","message":"is required"},{"path":"$.invoice.date"`, 422},
+		{"/render?template=invoice&strict=true", "{}", `"errors":[{"path":"$.customer","message":"is required"},{"path":"$.invoice.date"`, 422},
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("POST", tc.path, bytes.NewBufferString(tc.body)))

@@ -2,6 +2,7 @@
 package pdf
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -327,13 +328,14 @@ func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error
 		}()
 	}()
 
-	src, dst := filepath.Join(w.dir, "input.odt"), filepath.Join(w.dir, "output.pdf")
+	ext := inputExtension(input)
+	src, dst := filepath.Join(w.dir, "input."+ext), filepath.Join(w.dir, "output.pdf")
 	defer os.Remove(src)
 	defer os.Remove(dst)
 	if err = os.WriteFile(src, input, 0600); err != nil {
 		return nil, err
 	}
-	if _, err = io.WriteString(w.in, "convert\n"); err != nil {
+	if _, err = io.WriteString(w.in, "convert "+ext+"\n"); err != nil {
 		return nil, err
 	}
 	if err = w.expect(ctx, "done"); err != nil {
@@ -353,4 +355,24 @@ func (p *Pool) Convert(ctx context.Context, input []byte) (out []byte, err error
 		return nil, errors.New("invalid or oversized PDF")
 	}
 	return out, nil
+}
+
+func inputExtension(input []byte) string {
+	z, err := zip.NewReader(bytes.NewReader(input), int64(len(input)))
+	if err != nil {
+		return "odt"
+	}
+	hasDocx, hasMimetype := false, false
+	for _, f := range z.File {
+		switch f.Name {
+		case "mimetype":
+			hasMimetype = true
+		case "word/document.xml":
+			hasDocx = true
+		}
+	}
+	if hasDocx && !hasMimetype {
+		return "docx"
+	}
+	return "odt"
 }

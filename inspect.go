@@ -67,7 +67,11 @@ func (t *Template) Inspect() Inspection {
 // InspectWithOptions returns a compact report unless additional details are requested.
 func (t *Template) InspectWithOptions(opts InspectOptions) Inspection {
 	i := inspector{verbose: opts.Verbose, fields: t.fields, vars: map[string]*Variable{}, aliases: map[string]alias{}, Inspection: Inspection{Schema: &Schema{Type: "object"}, Variables: []*Variable{}}}
-	for _, file := range []string{"content.xml", "styles.xml"} {
+	order := t.partOrder
+	if len(order) == 0 {
+		order = []string{"content.xml", "styles.xml"}
+	}
+	for _, file := range order {
 		if n := t.parts[file]; n != nil {
 			i.aliases = map[string]alias{}
 			i.visit(n, true)

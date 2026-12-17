@@ -16,11 +16,11 @@ func TestLogging(t *testing.T) {
 		w.Write([]byte("hello"))
 	}), slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: dropTime})))
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/render/odt?vars=customer-secret", nil))
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/render?vars=customer-secret", nil))
 	if rec.Code != http.StatusTeapot || rec.Body.String() != "hello" {
 		t.Fatalf("response changed: %d %q", rec.Code, rec.Body.String())
 	}
-	if !regexp.MustCompile(`^level=INFO msg=request method=POST path=/render/odt status=418 bytes=5 duration_ms=[0-9.]+(e-[0-9]+)?\n$`).MatchString(buf.String()) {
+	if !regexp.MustCompile(`^level=INFO msg=request method=POST path=/render status=418 bytes=5 duration_ms=[0-9.]+(e-[0-9]+)?\n$`).MatchString(buf.String()) {
 		t.Fatalf("unexpected log line %q", buf.String())
 	}
 }

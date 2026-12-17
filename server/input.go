@@ -77,39 +77,51 @@ func (h *handler) readInput(r *http.Request) (requestInput, error) {
 }
 
 // readNamed reads one template from the templates folder by name, with or
-// without the .odt extension.
+// without the .odt or .docx extension.
 func (h *handler) readNamed(name string) ([]byte, error) {
 	if h.templates == nil {
 		return nil, errors.New("disk templates disabled")
 	}
-	name, err := templateName(name)
+	candidates, err := templateCandidates(name)
 	if err != nil {
 		return nil, err
 	}
-	f, err := h.templates.Open(name)
-	if err != nil {
-		return nil, errors.New("template unavailable")
+	for _, candidate := range candidates {
+		f, err := h.templates.Open(candidate)
+		if err != nil {
+			continue
+		}
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			f.Close()
+			continue
+		}
+		b, err := readTemplate(f)
+		f.Close()
+		return b, err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("template unavailable")
-	}
-	return readTemplate(f)
+	return nil, errors.New("template unavailable")
 }
 
-// templateName checks a requested template name and adds the .odt extension
-// when it is missing.
-func templateName(name string) (string, error) {
+// templateCandidates checks a requested template name and returns the filename
+// candidates to look up in the templates folder.
+func templateCandidates(name string) ([]string, error) {
 	// Accept a single filename only. The CLI supplies a rooted filesystem to
 	// additionally prevent a symlink inside the directory from escaping.
 	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "/\\:\x00") || strings.HasPrefix(name, ".") {
-		return "", errors.New("invalid template name")
+		return nil, errors.New("invalid template name")
 	}
-	if !strings.HasSuffix(name, ".odt") {
-		name += ".odt"
+	if strings.HasSuffix(name, ".odt") || strings.HasSuffix(name, ".docx") {
+		return []string{name}, nil
 	}
-	return name, nil
+	return []string{name + ".odt", name + ".docx"}, nil
+}
+
+func trimTemplateExt(name string) string {
+	if strings.HasSuffix(name, ".docx") {
+		return strings.TrimSuffix(name, ".docx")
+	}
+	return strings.TrimSuffix(name, ".odt")
 }
 func readTemplate(r io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, shredpdf.MaxInput+1))

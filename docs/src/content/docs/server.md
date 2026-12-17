@@ -3,11 +3,11 @@ title: Running the server
 description: Run the ShredPDF HTTP server with Docker Compose, serve a folder of templates and tune the PDF worker pool.
 ---
 
-`shredpdf serve` runs the [HTTP API](/http/). Applications send JSON data and get back a rendered ODT or PDF. The server keeps a pool of LibreOffice workers running, so PDF requests don't wait for LibreOffice to start. It renders templates by name from a folder you provide and also accepts templates uploaded with each request. You can also enable the browser [playground](#playground) and serve a copy of this documentation.
+`shredpdf serve` runs the [HTTP API](/http/). Applications send JSON data and get back a rendered document (`.odt` or `.docx`) or PDF. The server keeps a pool of LibreOffice workers running, so PDF requests don't wait for LibreOffice to start. It renders templates by name from a folder you provide and also accepts templates uploaded with each request. You can also enable the browser [playground](#playground) and serve a copy of this documentation.
 
 ## Start with Docker Compose
 
-The `ghcr.io/petecoop/shredpdf` image includes LibreOffice, Java and fonts, so you only need Docker. Create a `templates` folder for your `.odt` files and save the following as `compose.yaml` next to it.
+The `ghcr.io/petecoop/shredpdf` image includes LibreOffice, Java and fonts, so you only need Docker. Create a `templates` folder for your `.odt` and `.docx` files and save the following as `compose.yaml` next to it.
 
 ```yaml
 services:
@@ -52,7 +52,7 @@ The image runs `serve --addr :8080 --templates /templates --docs` by default. A 
 | `--no-convert` | off | Disable `POST /convert/pdf` while keeping template rendering available. |
 | `--max-concurrent` | `8` | Maximum number of document requests processed at once. Must be positive. |
 | `--queue-timeout` | `30s` | Maximum wait for a request slot. Must be positive. |
-| `--render-timeout` | `30s` | Time allowed for ODT rendering, separate from PDF conversion. |
+| `--render-timeout` | `30s` | Time allowed for template rendering, separate from PDF conversion. |
 | `--includes` | none | Folder of `.txt` [shared fragments](/extensions/#include-shared-wording) |
 | `--log-format` | `text` | Request log format, `text` or `json`, written to stderr |
 
@@ -68,10 +68,10 @@ shredpdf serve --templates ./templates --workers 2
 
 ## Templates
 
-Each `.odt` file in the templates folder is available by name. Request `?template=invoice` or `?template=invoice.odt` to render `invoice.odt`.
+Each `.odt` and `.docx` file in the templates folder is available by name. Request `?template=invoice`, `?template=invoice.odt` or `?template=invoice.docx`. When an extension is omitted, ShredPDF checks `.odt` then `.docx`.
 
 - Only files directly inside the folder are served. Names with a subdirectory, an absolute path or a leading dot are rejected, as are symlinks that point outside the folder.
-- Changes take effect on the next request, so save in Writer without restarting the server.
+- Changes take effect on the next request, so save your template without restarting the server.
 - In Docker, mount the folder read-only. The container runs as UID 10001, which needs permission to read the files and traverse the folder.
 
 Clients can also [upload a template](/http/#template-and-data) with each request. Uploads are never written to the templates folder.
@@ -88,13 +88,13 @@ Add `--playground` to the command and open `/playground/`, for example [localhos
 shredpdf serve --playground
 ```
 
-Without a templates folder, the playground loads a sample invoice. Choose **Source** to save that template and edit it in Writer. Use **Open template**, or drop an ODT onto the page, to load your own.
+Without a templates folder, the playground loads a sample invoice. Choose **Source** to save that template and edit it locally. Use **Open template**, or drop an `.odt` or `.docx` file onto the page, to load your own.
 
-With `--templates`, a search box in the header lists the folder. Press <kbd>/</kbd> to focus it, type part of a name, then choose a template with the mouse or with the arrow keys and <kbd>Enter</kbd>. The list refreshes each time you open the search box. After saving a template in Writer, choose it again to load the new version.
+With `--templates`, a search box in the header lists the folder. Press <kbd>/</kbd> to focus it, type part of a name, then choose a template with the mouse or with the arrow keys and <kbd>Enter</kbd>. The list refreshes each time you open the search box. After saving a template, choose it again to load the new version.
 
 ### Sample data
 
-Add `--samples` with a folder of JSON files to open each template with example data instead of generated data. A file is used when its name matches the template, so `invoice.json` goes with `invoice.odt`. Each file must hold a JSON object, like the data you send to `/render/pdf`.
+Add `--samples` with a folder of JSON files to open each template with example data instead of generated data. A file is used when its name matches the template, so `invoice.json` goes with `invoice.odt` or `invoice.docx`. Each file must hold a JSON object, like the data you send to `/render/pdf`.
 
 ```sh
 shredpdf serve --playground --templates ./templates --samples ./samples
@@ -107,9 +107,9 @@ Once a template is open:
 1. Edit the **Fields** form or paste an object into **JSON**. Use **Add item** to try repeating rows. Asterisks mark required fields.
 2. Choose **Validate data** to check the values against the template's schema. **Schema** shows the expected types. **AST** shows the parsed template operations, where they are in the document and how they nest.
 3. Leave **Live** on to refresh the preview after each edit, or turn it off and choose **Render**. The footer shows how long rendering and conversion took on the server.
-4. Choose **Save ODT** or **Save PDF** to download the result with your current values.
+4. Choose **Save ODT** / **Save DOCX** or **Save PDF** to download the result with your current values.
 
-The preview uses the bundled PDF.js viewer. With `--no-pdf`, inspection, validation and ODT downloads still work. Uploaded templates and data go only to the server you opened, and the server does not add uploads to the templates folder. Large uploads may use temporary files. PDF workers write input and output files in private working directories and remove them after conversion.
+The preview uses the bundled PDF.js viewer. With `--no-pdf`, inspection, validation and document downloads still work. Uploaded templates and data go only to the server you opened, and the server does not add uploads to the templates folder. Large uploads may use temporary files. PDF workers write input and output files in private working directories and remove them after conversion.
 
 Anyone who can reach the playground can list and download every template in the folder. Enable it for local template work rather than in production.
 
@@ -131,7 +131,7 @@ A request that waits longer than `--queue-timeout` gets `503` with `{"error":"re
 shredpdf serve --templates ./templates --max-concurrent 8 --queue-timeout 60s --workers 2
 ```
 
-In this example, up to eight requests can be active, and two can convert to PDF at once. An active request keeps its slot while it waits for a PDF worker. The request queue, ODT render and PDF conversion each have a separate time budget. Allow for all three when setting client and proxy timeouts.
+In this example, up to eight requests can be active, and two can convert to PDF at once. An active request keeps its slot while it waits for a PDF worker. The request queue, template render and PDF conversion each have a separate time budget. Allow for all three when setting client and proxy timeouts.
 
 ## Pool options
 
@@ -149,7 +149,7 @@ A worker that fails or times out is replaced in the background. Run `shredpdf se
 
 The server has no authentication. Keep it on a private network or behind a proxy that controls access.
 
-Templates can't run code, and the workers disable macros and document updates. ShredPDF passes through other content in the ODT archive unchanged. That content can include external references, scripts, embedded objects and metadata. Rendering removes the `Thumbnails/` previews. Direct conversion leaves the input unchanged. If you accept templates from untrusted users, run the server in a separate low-privilege container with these restrictions:
+Templates can't run code, and the workers disable macros and document updates. ShredPDF passes through other content in the `.odt` or `.docx` archive unchanged. That content can include external references, scripts, embedded objects and metadata. Rendering removes embedded thumbnail previews (`Thumbnails/` in ODT and `docProps/thumbnail.*` in DOCX). Direct conversion leaves the input unchanged. If you accept templates from untrusted users, run the server in a separate low-privilege container with these restrictions:
 
 - No network egress
 - No sensitive mounts
@@ -161,4 +161,4 @@ Authenticate requests before they reach the handler. Authorise access to each na
 
 Leave `--includes` unset and use an engine without custom filters or functions for tenant uploads. Every registered fragment and callback is available to templates compiled by that engine. Separate tenants with different trust levels into isolated services with their own workers and temporary storage. Archive checks do not sanitise a document.
 
-Limit request bytes, concurrent jobs and request rates per tenant before parsing uploads. The handler caps bodies at 42 MiB. The [archive and render limits](/http/#limits) include 32 MiB per ODT and 100,000 total loop iterations. Expressions allow 256 tokens each and a render has a budget of two million steps. Set queue, render and conversion timeouts alongside container CPU, memory and disk limits. A render deadline does not cover compilation or interrupt a running callback.
+Limit request bytes, concurrent jobs and request rates per tenant before parsing uploads. The handler caps bodies at 42 MiB. The [archive and render limits](/http/#limits) include 32 MiB per template and 100,000 total loop iterations. Expressions allow 256 tokens each and a render has a budget of two million steps. Set queue, render and conversion timeouts alongside container CPU, memory and disk limits. A render deadline does not cover compilation or interrupt a running callback.
