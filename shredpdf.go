@@ -4,15 +4,17 @@ package shredpdf
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/petecoop/shredpdf/internal/engine"
 )
 
 const (
-	MimeTypeODT  = "application/vnd.oasis.opendocument.text"
-	MimeTypeDOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	MaxInput     = 32 << 20
+	MimeTypeODT  = engine.MimeTypeODT
+	MimeTypeDOCX = engine.MimeTypeDOCX
+	MaxInput     = engine.MaxInput
 )
 
 // Format identifies a supported template archive format.
@@ -42,8 +44,8 @@ type Converter interface {
 // Document holds a rendered ODT or DOCX archive.
 type Document []byte
 
-func (d Document) Format() Format                                     { return DetectFormat(d) }
-func (d Document) Save(path string) error                             { return engine.Document(d).Save(path) }
+func (d Document) Format() Format                                       { return DetectFormat(d) }
+func (d Document) Save(path string) error                               { return os.WriteFile(path, d, 0600) }
 func (d Document) PDF(ctx context.Context, c Converter) ([]byte, error) { return c.Convert(ctx, d) }
 
 // Engine holds application-specific extensions. Each compilation snapshots the registry.
@@ -84,11 +86,17 @@ func (e *Engine) RegisterInclude(name, source string) error {
 
 // Open reads and compiles an ODT or DOCX template from disk.
 func (e *Engine) Open(path string) (*Template, error) {
-	t, err := e.eng().Open(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	return &Template{inner: t}, nil
+	defer f.Close()
+	// Read one byte past the limit so Compile reports an oversized archive.
+	b, err := io.ReadAll(io.LimitReader(f, MaxInput+1))
+	if err != nil {
+		return nil, err
+	}
+	return e.Compile(b)
 }
 
 // Compile binds this engine’s current extensions to a reusable template.

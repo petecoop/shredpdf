@@ -115,7 +115,7 @@ func TestExamples(t *testing.T) {
 		{"letter", ".odt", "content.xml"},
 		{"statement", ".odt", "content.xml"},
 	} {
-		tpl, err := Open("../../examples/" + tc.name + tc.ext)
+		tpl, err := openFile("../../examples/" + tc.name + tc.ext)
 		if err != nil {
 			t.Fatal(err)
 		}

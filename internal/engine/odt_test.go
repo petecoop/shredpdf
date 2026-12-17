@@ -7,10 +7,20 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 )
+
+// openFile compiles a template from disk; the public package owns file loading.
+func openFile(path string) (*Template, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Compile(b)
+}
 
 func fixture(t testing.TB, body string) *Template { return engineFixture(t, New(), body) }
 func engineFixture(t testing.TB, engine *Engine, body string) *Template {
@@ -115,7 +125,7 @@ func TestBlocks(t *testing.T) {
 }
 func TestNativeFixtures(t *testing.T) {
 	for _, name := range []string{"basic-template", "tablerow"} {
-		tmpl, err := Open("../../testdata/" + name + ".odt")
+		tmpl, err := openFile("../../testdata/" + name + ".odt")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +171,7 @@ func TestConcurrency(t *testing.T) {
 	wg.Wait()
 }
 func BenchmarkRender(b *testing.B) {
-	t, err := Open("../../testdata/basic-template.odt")
+	t, err := openFile("../../testdata/basic-template.odt")
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -174,7 +184,7 @@ func BenchmarkRender(b *testing.B) {
 }
 
 func TestMetadata(t *testing.T) {
-	tmpl, err := Open("../../examples/invoice.odt")
+	tmpl, err := openFile("../../examples/invoice.odt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +212,7 @@ func TestImageAndConditional(t *testing.T) {
 }
 
 func TestAvailableSchema(t *testing.T) {
-	t1, err := Open("../../examples/invoice.odt")
+	t1, err := openFile("../../examples/invoice.odt")
 	if err != nil {
 		t.Fatal(err)
 	}

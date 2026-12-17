@@ -112,8 +112,8 @@ func TestDocxFragmentsAndFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Format() != FormatDOCX {
-		t.Fatalf("expected FormatDOCX, got %s", d.Format())
+	if DetectFormat(d) != FormatDOCX {
+		t.Fatalf("expected FormatDOCX, got %s", DetectFormat(d))
 	}
 	docXML := extractDocx(t, d, "word/document.xml")
 	for _, want := range []string{
