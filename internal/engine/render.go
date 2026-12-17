@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
 var copyBufPool = sync.Pool{
@@ -50,7 +52,7 @@ func (t *Template) render(ctx context.Context, data any, strict bool) (doc Docum
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	m, err := normalize(data)
+	m, err := expr.Normalize(data)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +127,12 @@ func (r *renderer) writeBytes(b []byte) error {
 	return err
 }
 
-func (r *renderer) render(n *node, s *scope) error {
+// scope binds input data beneath a fresh level for template-level set directives.
+func (t *Template) scope(data map[string]any) *expr.Scope {
+	return (&expr.Scope{Data: data, Optional: t.optional}).Child(map[string]any{})
+}
+
+func (r *renderer) render(n *node, s *expr.Scope) error {
 	if r.steps&255 == 0 {
 		if err := r.ctx.Err(); err != nil {
 			return err
@@ -141,13 +148,13 @@ func (r *renderer) render(n *node, s *scope) error {
 	children := n.children
 	if n.value != nil {
 		required := r.strict && (n.kind == "out" || n.kind == "image" || n.kind == "qr" || n.kind == "barcode")
-		v, err := n.value.evaluate(s, required)
+		v, err := n.value.Evaluate(s, required)
 		if err != nil {
 			return fmt.Errorf("%s: %w", n.loc, err)
 		}
 		switch n.kind {
 		case "set":
-			s.data[n.name] = v
+			s.Data[n.name] = v
 			return nil
 		case "for", "page", "rows":
 			items, ok := v.([]any)
@@ -159,7 +166,7 @@ func (r *renderer) render(n *node, s *scope) error {
 				return fmt.Errorf("too many iterations")
 			}
 			if len(items) == 0 {
-				s = &scope{fields: s.fields, parent: s, data: map[string]any{}}
+				s = s.Child(map[string]any{})
 				for _, x := range n.other {
 					if err := r.render(x, s); err != nil {
 						return err
@@ -176,7 +183,7 @@ func (r *renderer) render(n *node, s *scope) error {
 						return err
 					}
 				}
-				child := &scope{fields: s.fields, parent: s, data: map[string]any{n.name: item, "loop": map[string]any{"index": float64(i), "iteration": float64(i + 1), "first": i == 0, "last": i == len(items)-1}}}
+				child := s.Child(map[string]any{n.name: item, "loop": map[string]any{"index": float64(i), "iteration": float64(i + 1), "first": i == 0, "last": i == len(items)-1}})
 				for _, x := range children {
 					if err := r.render(x, child); err != nil {
 						return err
@@ -185,12 +192,12 @@ func (r *renderer) render(n *node, s *scope) error {
 			}
 			return nil
 		case "if":
-			s = &scope{fields: s.fields, parent: s, data: map[string]any{}}
-			if !truth(v) {
+			s = s.Child(map[string]any{})
+			if !expr.Truth(v) {
 				children = n.other
 			}
 		case "out", "image", "qr", "barcode":
-			str, err := scalar(v)
+			str, err := expr.Scalar(v)
 			if err != nil {
 				return fmt.Errorf("%s: %w", n.loc, err)
 			}

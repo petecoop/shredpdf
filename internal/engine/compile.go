@@ -8,13 +8,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
 type node struct {
 	rowStart, rowEnd                         *node
 	field                                    *field
 	kind, raw, end, loc, name, width, height string
-	value                                    *expr
+	value                                    *expr.Expr
 	children, other                          []*node
 }
 type compiler struct {
@@ -229,11 +231,11 @@ func (c *compiler) token(s string) (*node, int, error) {
 	n := &node{kind: kind}
 	switch kind {
 	case "include":
-		e, err := parse(arg)
-		if err != nil || e.op != "literal" {
+		e, err := expr.Parse(arg)
+		if err != nil || e.Op != "literal" {
 			return nil, 0, fmt.Errorf("include requires a quoted name")
 		}
-		name, ok := e.value.(string)
+		name, ok := e.Value.(string)
 		if !ok || name == "" {
 			return nil, 0, fmt.Errorf("include requires a quoted name")
 		}
@@ -242,7 +244,7 @@ func (c *compiler) token(s string) (*node, int, error) {
 	case "set":
 		name, val, ok := strings.Cut(arg, "=")
 		n.name = strings.TrimSpace(name)
-		if !ok || !binding(n.name) {
+		if !ok || !expr.IsBinding(n.name) {
 			return nil, 0, fmt.Errorf("expected set name = expression with a non-reserved name")
 		}
 		arg = val
@@ -262,7 +264,7 @@ func (c *compiler) token(s string) (*node, int, error) {
 		return n, end, nil
 	case "for", "row", "rows", "page":
 		a := loopRE.FindStringSubmatch(arg)
-		if a == nil || !binding(a[1]) {
+		if a == nil || !expr.IsBinding(a[1]) {
 			return nil, 0, fmt.Errorf("expected a non-reserved name in collection")
 		}
 		n.name = a[1]
@@ -302,7 +304,7 @@ func (c *compiler) token(s string) (*node, int, error) {
 	default:
 		return nil, 0, fmt.Errorf("unknown directive %q", kind)
 	}
-	e, err := c.parse(arg)
+	e, err := c.Parse(arg)
 	n.value = e
 	return n, end, err
 }

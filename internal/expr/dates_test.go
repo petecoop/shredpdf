@@ -1,9 +1,6 @@
-package engine
+package expr
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestDate(t *testing.T) {
 	const ts = "2026-12-14T15:04:05.123+01:00"
@@ -39,8 +36,11 @@ func TestDate(t *testing.T) {
 	if _, err := formatDate("14/12/2026", []any{"short"}); err == nil {
 		t.Error("expected parse error")
 	}
-	tpl := fixture(t, `<t:p>{{ issued | date("d MMMM y", "fr") }} / {{ issued | date("short", "en-GB") }}</t:p>`)
-	if b := rendered(t, tpl, map[string]any{"issued": "2026-12-14"}); !strings.Contains(b, "14 décembre 2026 / 14/12/26") {
-		t.Fatal(b)
+	data := map[string]any{"issued": "2026-12-14"}
+	if got := eval(t, `issued | date("d MMMM y", "fr")`, data); got != "14 décembre 2026" {
+		t.Fatal(got)
+	}
+	if got := eval(t, `issued | date("short", "en-GB")`, data); got != "14/12/26" {
+		t.Fatal(got)
 	}
 }

@@ -1,4 +1,4 @@
-package engine
+package expr
 
 import (
 	"cmp"
@@ -29,17 +29,17 @@ func collectionFilter(name string, a any, args []any) (any, error) {
 		}
 		var b strings.Builder
 		for j, item := range items {
-			v, err := scalar(item)
+			v, err := Scalar(item)
 			if err != nil {
 				return nil, err
 			}
 			if j > 0 {
-				if len(sep) > maxExpanded-b.Len() {
+				if len(sep) > maxResult-b.Len() {
 					return nil, fmt.Errorf("join result too large")
 				}
 				b.WriteString(sep)
 			}
-			if len(v) > maxExpanded-b.Len() {
+			if len(v) > maxResult-b.Len() {
 				return nil, fmt.Errorf("join result too large")
 			}
 			b.WriteString(v)
@@ -74,13 +74,13 @@ func collectionFilter(name string, a any, args []any) (any, error) {
 		return total, nil
 	case "where":
 		target := args[1]
-		if _, err := scalar(target); err != nil {
+		if _, err := Scalar(target); err != nil {
 			return nil, err
 		}
 		result := []any{}
 		for _, item := range items {
 			v := lookup(item, keys)
-			if _, err := scalar(v); err != nil {
+			if _, err := Scalar(v); err != nil {
 				return nil, err
 			}
 			if v == target {
@@ -93,7 +93,7 @@ func collectionFilter(name string, a any, args []any) (any, error) {
 		byKey := map[any]map[string]any{}
 		for _, item := range items {
 			k := lookup(item, keys)
-			if _, err := scalar(k); err != nil {
+			if _, err := Scalar(k); err != nil {
 				return nil, err
 			}
 			g := byKey[k]

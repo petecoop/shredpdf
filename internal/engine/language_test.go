@@ -79,3 +79,15 @@ func TestEngine(t *testing.T) {
 		t.Fatal("recursive include")
 	}
 }
+
+// Locale-aware filters render through a real template, not just the evaluator.
+func TestLocaleFilters(t *testing.T) {
+	tpl := fixture(t, `<t:p>{{ a | currency("EUR", "fr") }} {{ a | currency("GBP") }}</t:p>`)
+	if b := rendered(t, tpl, map[string]any{"a": 9.99}); !strings.Contains(b, "9,99 € £9.99") {
+		t.Fatal(b)
+	}
+	tpl = fixture(t, `<t:p>{{ issued | date("d MMMM y", "fr") }} / {{ issued | date("short", "en-GB") }}</t:p>`)
+	if b := rendered(t, tpl, map[string]any{"issued": "2026-12-14"}); !strings.Contains(b, "14 décembre 2026 / 14/12/26") {
+		t.Fatal(b)
+	}
+}

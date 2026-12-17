@@ -1,5 +1,7 @@
 package engine
 
+import "github.com/petecoop/shredpdf/internal/expr"
+
 // Sample returns fresh example input for editing. Inference cannot guarantee
 // that the result satisfies runtime expressions or custom filters.
 func (i Inspection) Sample() map[string]any {
@@ -20,7 +22,7 @@ func (s *Schema) sampleObject(path string, images map[string]bool) map[string]an
 	for key, child := range s.Properties {
 		name := key
 		if path != "" {
-			name = path + property(key)
+			name = path + expr.Property(key)
 		}
 		out[key] = child.sample(name, images)
 	}

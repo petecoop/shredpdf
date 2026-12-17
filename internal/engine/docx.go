@@ -177,7 +177,7 @@ func (t *Template) renderDOCX(ctx context.Context, m map[string]any, strict bool
 			return nil, err
 		}
 		r.w = w
-		if err = r.render(root, &scope{fields: t.fields, data: map[string]any{}, parent: &scope{data: m}}); err != nil {
+		if err = r.render(root, t.scope(m)); err != nil {
 			return nil, err
 		}
 		written[part] = true

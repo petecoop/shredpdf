@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
 // ValidationError identifies one invalid input by its JSON path.
@@ -71,9 +73,9 @@ func (s *Schema) check(data any, path string, issues ValidationErrors) Validatio
 				}
 				value := obj[key]
 				if value != nil {
-					issues = s.Properties[key].check(value, path+property(key), issues)
+					issues = s.Properties[key].check(value, path+expr.Property(key), issues)
 				} else {
-					issues = append(issues, ValidationError{path + property(key), "is required"})
+					issues = append(issues, ValidationError{path + expr.Property(key), "is required"})
 				}
 			}
 		}

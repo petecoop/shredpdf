@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
-// Filter receives a pipeline value followed by its explicit arguments.
-// Callbacks may run concurrently. Treat inputs as read-only.
-type Filter func(value any, args ...any) (any, error)
-type Function func(args ...any) (any, error)
+// Filter and Function are the extension callbacks bound at parse time.
+type (
+	Filter   = expr.Filter
+	Function = expr.Function
+)
 
 // Engine holds application-specific extensions. Each compilation snapshots the registry.
 type Engine struct {
@@ -17,27 +20,25 @@ type Engine struct {
 	registry
 }
 type registry struct {
-	filters   map[string]Filter
-	functions map[string]Function
-	includes  map[string]string
+	expr.Registry
+	includes map[string]string
 }
 
 func New() *Engine {
-	return &Engine{registry: registry{map[string]Filter{}, map[string]Function{}, map[string]string{}}}
+	return &Engine{registry: registry{expr.Registry{Filters: map[string]Filter{}, Functions: map[string]Function{}}, map[string]string{}}}
 }
 
 // RegisterFilter adds a pipeline operation without overriding built-ins.
 func (e *Engine) RegisterFilter(name string, f Filter) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, builtin := filters[name]
-	if !identifier.MatchString(name) || f == nil || builtin || e.filters[name] != nil {
+	if !expr.IsIdentifier(name) || f == nil || expr.IsBuiltinFilter(name) || e.Filters[name] != nil {
 		return fmt.Errorf("invalid or duplicate filter %q", name)
 	}
-	if e.filters == nil {
-		e.filters = make(map[string]Filter)
+	if e.Filters == nil {
+		e.Filters = make(map[string]Filter)
 	}
-	e.filters[name] = f
+	e.Filters[name] = f
 	return nil
 }
 
@@ -45,13 +46,13 @@ func (e *Engine) RegisterFilter(name string, f Filter) error {
 func (e *Engine) RegisterFunction(name string, f Function) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !identifier.MatchString(name) || f == nil || e.functions[name] != nil || name == "not" || name == "true" || name == "false" || name == "null" {
+	if !expr.IsIdentifier(name) || f == nil || e.Functions[name] != nil || name == "not" || name == "true" || name == "false" || name == "null" {
 		return fmt.Errorf("invalid or duplicate function %q", name)
 	}
-	if e.functions == nil {
-		e.functions = make(map[string]Function)
+	if e.Functions == nil {
+		e.Functions = make(map[string]Function)
 	}
-	e.functions[name] = f
+	e.Functions[name] = f
 	return nil
 }
 
@@ -72,7 +73,7 @@ func (e *Engine) RegisterInclude(name, source string) error {
 // Compile binds this engine’s current extensions to a reusable template.
 func (e *Engine) Compile(data []byte) (*Template, error) {
 	e.mu.RLock()
-	r := registry{maps.Clone(e.filters), maps.Clone(e.functions), maps.Clone(e.includes)}
+	r := registry{expr.Registry{Filters: maps.Clone(e.Filters), Functions: maps.Clone(e.Functions)}, maps.Clone(e.includes)}
 	e.mu.RUnlock()
 	return load(data, true, r)
 }

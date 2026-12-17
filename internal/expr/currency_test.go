@@ -1,9 +1,6 @@
-package engine
+package expr
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestCurrency(t *testing.T) {
 	for _, c := range []struct {
@@ -28,8 +25,7 @@ func TestCurrency(t *testing.T) {
 	if _, err := formatCurrency(1.0, []any{"XYZ"}); err == nil {
 		t.Error("expected unknown currency error")
 	}
-	tpl := fixture(t, `<t:p>{{ a | currency("EUR", "fr") }} {{ a | currency("GBP") }}</t:p>`)
-	if b := rendered(t, tpl, map[string]any{"a": 9.99}); !strings.Contains(b, "9,99 € £9.99") {
-		t.Fatal(b)
+	if got := eval(t, `a | currency("GBP")`, map[string]any{"a": 9.99}); got != "£9.99" {
+		t.Fatalf("%q", got)
 	}
 }

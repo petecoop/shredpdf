@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
 type field struct {
@@ -19,11 +21,11 @@ func parseField(arg string) (*field, error) {
 	if len(words) == 0 {
 		return nil, fmt.Errorf("field requires a path")
 	}
-	e, err := parse(words[0])
-	if err != nil || e.op != "path" || strings.Contains(e.name, "[") {
+	e, err := expr.Parse(words[0])
+	if err != nil || e.Op != "path" || strings.Contains(e.Name, "[") {
 		return nil, fmt.Errorf("invalid field path")
 	}
-	f := &field{path: e.name}
+	f := &field{path: e.Name}
 	rest := strings.TrimSpace(arg[len(words[0]):])
 	for rest != "" {
 		a := attr.FindStringSubmatch(rest)
@@ -54,16 +56,16 @@ func parseField(arg string) (*field, error) {
 			b := v == "true"
 			f.required = &b
 		case "default":
-			e, err := parse(a[2])
-			if err == nil && e.op == "unary" && e.name == "-" && e.args[0].op == "literal" {
-				if n, ok := e.args[0].value.(float64); ok {
-					e = &expr{op: "literal", value: -n}
+			e, err := expr.Parse(a[2])
+			if err == nil && e.Op == "unary" && e.Name == "-" && e.Args[0].Op == "literal" {
+				if n, ok := e.Args[0].Value.(float64); ok {
+					e = &expr.Expr{Op: "literal", Value: -n}
 				}
 			}
-			if err != nil || e.op != "literal" {
+			if err != nil || e.Op != "literal" {
 				return nil, fmt.Errorf("expected literal default")
 			}
-			f.fallback = e.value
+			f.fallback = e.Value
 		default:
 			return nil, fmt.Errorf("unknown field option %q", a[1])
 		}

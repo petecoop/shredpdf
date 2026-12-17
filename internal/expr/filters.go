@@ -1,4 +1,4 @@
-package engine
+package expr
 
 import (
 	"fmt"
@@ -7,6 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+// maxResult bounds strings that filters build, matching the renderer's output limit.
+const maxResult = 64 << 20
 
 func applyFilter(name string, args []any) (any, error) {
 	a := args[0]
@@ -21,13 +24,13 @@ func applyFilter(name string, args []any) (any, error) {
 		if items, ok := a.([]any); ok {
 			return float64(len(items)), nil
 		}
-		v, err := scalar(a)
+		v, err := Scalar(a)
 		if err != nil {
 			return nil, err
 		}
 		return float64(utf8.RuneCountInString(v)), nil
 	case "upper", "lower", "trim", "replace":
-		s, err := scalar(a)
+		s, err := Scalar(a)
 		if err != nil {
 			return nil, err
 		}
@@ -44,7 +47,7 @@ func applyFilter(name string, args []any) (any, error) {
 		if !ok || !valid || old == "" {
 			return nil, fmt.Errorf("replace expects a non-empty search string and a replacement string")
 		}
-		if growth := len(replacement) - len(old); growth > 0 && strings.Count(s, old) > (maxExpanded-len(s))/growth {
+		if growth := len(replacement) - len(old); growth > 0 && strings.Count(s, old) > (maxResult-len(s))/growth {
 			return nil, fmt.Errorf("replace result too large")
 		}
 		return strings.ReplaceAll(s, old, replacement), nil

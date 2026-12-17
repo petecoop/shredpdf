@@ -1,4 +1,4 @@
-package engine
+package expr
 
 import (
 	"fmt"
@@ -13,7 +13,7 @@ import (
 // formatDate renders an ISO date or RFC3339 timestamp with a named locale style
 // (short, medium, long, full) or a CLDR pattern such as "dd/MM/yyyy".
 func formatDate(a any, args []any) (any, error) {
-	v, err := scalar(a)
+	v, err := Scalar(a)
 	if err != nil {
 		return nil, err
 	}

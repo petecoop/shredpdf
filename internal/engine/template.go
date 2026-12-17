@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
 const (
@@ -54,6 +56,7 @@ type Template struct {
 	inputSize    int
 	cost         int
 	fields       map[string]*field
+	optional     map[string]bool // field paths declared required=false
 	files        []*zip.File
 	parts        map[string]*node
 	partOrder    []string
@@ -116,6 +119,7 @@ func load(data []byte, compile bool, reg registry) (*Template, error) {
 		inputSize:  len(data),
 		cost:       len(data),
 		fields:     map[string]*field{},
+		optional:   map[string]bool{},
 		files:      z.File,
 		parts:      map[string]*node{},
 		partRels:   map[string][]byte{},
@@ -192,6 +196,9 @@ func (t *Template) indexPart(name string, root *node) error {
 				return fmt.Errorf("%s: duplicate field %s", n.loc, f.path)
 			}
 			t.fields[f.path] = f
+			if f.required != nil && !*f.required {
+				t.optional[f.path] = true
+			}
 		}
 		for _, children := range [][]*node{n.children, n.other} {
 			for _, child := range children {
@@ -213,12 +220,12 @@ func (t *Template) indexPart(name string, root *node) error {
 // CacheCost estimates retained bytes for cache admission, including expanded XML.
 func (t *Template) CacheCost() int { return t.cost }
 
-func expressionCost(e *expr) int {
-	size := 128 + len(e.name) + len(e.path)*24
-	if v, ok := e.value.(string); ok {
+func expressionCost(e *expr.Expr) int {
+	size := 128 + len(e.Name) + len(e.Path)*24
+	if v, ok := e.Value.(string); ok {
 		size += len(v)
 	}
-	for _, child := range e.args {
+	for _, child := range e.Args {
 		size += expressionCost(child)
 	}
 	return size

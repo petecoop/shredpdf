@@ -1,4 +1,4 @@
-package engine
+package expr
 
 import (
 	"fmt"
@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-func binding(name string) bool {
+// IsBinding reports whether name may be assigned by set or loop directives.
+func IsBinding(name string) bool {
 	switch name {
 	case "true", "false", "null", "and", "or", "not", "in", "loop":
 		return false
@@ -14,19 +15,26 @@ func binding(name string) bool {
 	return identifier.MatchString(name)
 }
 
-type step struct {
-	key   string
-	index int // -1 for an object key, -2 for all items during inspection
+// Step is one segment of a path: an object key or an array index.
+type Step struct {
+	Key   string
+	Index int // an array index, or KeyStep or AllItems
 }
 
-func property(key string) string {
+const (
+	KeyStep  = -1 // Step selects the object property Key
+	AllItems = -2 // Step stands for every array item, in schema paths only
+)
+
+// Property renders key as a canonical path suffix: .name or ["odd key"].
+func Property(key string) string {
 	if identifier.MatchString(key) {
 		return "." + key
 	}
 	return "[" + strconv.Quote(key) + "]"
 }
-func (p *parser) path(head string) (*expr, error) {
-	e := &expr{op: "path", name: head, path: []step{{head, -1}}}
+func (p *parser) path(head string) (*Expr, error) {
+	e := &Expr{Op: "path", Name: head, Path: []Step{{head, KeyStep}}}
 	for p.peek() == "." || p.peek() == "[" {
 		bracket := p.take() == "["
 		k := p.take()
@@ -40,24 +48,24 @@ func (p *parser) path(head string) (*expr, error) {
 			if err != nil {
 				return nil, fmt.Errorf("expected non-negative integer index")
 			}
-			e.path = append(e.path, step{"", i})
-			e.name += "[" + strconv.Itoa(i) + "]"
+			e.Path = append(e.Path, Step{"", i})
+			e.Name += "[" + strconv.Itoa(i) + "]"
 			continue
 		} else if !identifier.MatchString(k) {
 			return nil, fmt.Errorf("invalid property %q", k)
 		}
-		e.path = append(e.path, step{k, -1})
-		e.name += property(k)
+		e.Path = append(e.Path, Step{k, KeyStep})
+		e.Name += Property(k)
 	}
 	return e, nil
 }
 
-// schemaSteps reads the canonical paths emitted by property and inspector.
-func schemaSteps(path string) []step {
-	var parts []step
+// SchemaSteps reads canonical paths emitted by Property, where [] means AllItems.
+func SchemaSteps(path string) []Step {
+	var parts []Step
 	for len(path) > 0 {
 		if strings.HasPrefix(path, "[]") {
-			parts = append(parts, step{"", -2})
+			parts = append(parts, Step{"", AllItems})
 			path = path[2:]
 			continue
 		}
@@ -67,7 +75,7 @@ func schemaSteps(path string) []step {
 				return nil
 			}
 			k, _ := strconv.Unquote(q)
-			parts = append(parts, step{k, -1})
+			parts = append(parts, Step{k, KeyStep})
 			path = path[len(q)+2:]
 			continue
 		}
@@ -79,28 +87,28 @@ func schemaSteps(path string) []step {
 		if j == 0 {
 			return nil
 		}
-		parts = append(parts, step{path[:j], -1})
+		parts = append(parts, Step{path[:j], KeyStep})
 		path = path[j:]
 	}
 	return parts
 }
 
-func (s *scope) get(path []step) any {
-	for ; s != nil; s = s.parent {
-		v, found := s.data[path[0].key]
+func (s *Scope) get(path []Step) any {
+	for ; s != nil; s = s.Parent {
+		v, found := s.Data[path[0].Key]
 		if !found {
 			continue
 		}
 		for _, part := range path[1:] {
-			if part.index >= 0 {
+			if part.Index >= 0 {
 				list, _ := v.([]any)
-				if part.index >= len(list) {
+				if part.Index >= len(list) {
 					return nil
 				}
-				v = list[part.index]
+				v = list[part.Index]
 			} else {
 				obj, _ := v.(map[string]any)
-				v = obj[part.key]
+				v = obj[part.Key]
 			}
 		}
 		return v

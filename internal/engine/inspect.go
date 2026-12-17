@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/petecoop/shredpdf/internal/expr"
 )
 
 // Schema is a JSON Schema subset. No type constraint means the type is unknown.
@@ -82,8 +84,8 @@ func (t *Template) InspectWithOptions(opts InspectOptions) Inspection {
 	}
 	return i.Inspection
 }
-func (i *inspector) resolve(e *expr) alias {
-	head := e.path[0].key
+func (i *inspector) resolve(e *expr.Expr) alias {
+	head := e.Path[0].Key
 	if head == "loop" {
 		return alias{}
 	}
@@ -94,39 +96,39 @@ func (i *inspector) resolve(e *expr) alias {
 	if a.path == "" {
 		return a
 	}
-	tail := e.path[1:]
+	tail := e.Path[1:]
 	if a.group {
-		if len(tail) == 0 || tail[0].key != "items" {
+		if len(tail) == 0 || tail[0].Key != "items" {
 			return alias{}
 		}
 		tail = tail[1:]
 		a.group = false
 	}
 	for _, part := range tail {
-		if part.index >= 0 {
+		if part.Index >= 0 {
 			a.path += "[]"
 			a.filtered = true
 		} else {
-			a.path += property(part.key)
+			a.path += expr.Property(part.Key)
 		}
 	}
 	return a
 }
-func (i *inspector) source(e *expr) alias {
+func (i *inspector) source(e *expr.Expr) alias {
 	filtered := false
-	for e.op == "filter" && (e.name == "where" || e.name == "sort") {
-		filtered = filtered || e.name == "where"
-		e = e.args[0]
+	for e.Op == "filter" && (e.Name == "where" || e.Name == "sort") {
+		filtered = filtered || e.Name == "where"
+		e = e.Args[0]
 	}
-	if e.op == "filter" && (e.name == "first" || e.name == "last") {
-		a := i.source(e.args[0])
+	if e.Op == "filter" && (e.Name == "first" || e.Name == "last") {
+		a := i.source(e.Args[0])
 		if a.path != "" {
 			a.path += "[]"
 			a.filtered = true
 		}
 		return a
 	}
-	if e.op != "path" {
+	if e.Op != "path" {
 		return alias{}
 	}
 	a := i.resolve(e)
@@ -167,18 +169,18 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 	}
 	v.Required = v.Required || required
 	s := i.Schema
-	parts := schemaSteps(path)
+	parts := expr.SchemaSteps(path)
 	// Each array's presence is inferred at its use site. Requiring an
 	// item property must never make the collection itself mandatory.
 	start := 0
 	for j, part := range parts {
-		if part.index == -2 {
+		if part.Index == expr.AllItems {
 			start = j + 1
 		}
 	}
 	prefix := ""
 	for j, part := range parts {
-		if part.index == -2 {
+		if part.Index == expr.AllItems {
 			prefix += "[]"
 			s.Type = "array"
 			if s.Items == nil {
@@ -187,11 +189,11 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 			s = s.Items
 			continue
 		}
-		k := part.key
+		k := part.Key
 		if j == 0 {
 			prefix = k
 		} else {
-			prefix += property(k)
+			prefix += expr.Property(k)
 		}
 		s.Type = "object"
 		if s.Properties == nil {
@@ -224,15 +226,15 @@ func (i *inspector) add(path, kind, loc string, required bool) {
 		s.Type = v.Type
 	}
 }
-func (i *inspector) expression(e *expr, kind, loc string, required bool) {
-	if e.op == "path" {
+func (i *inspector) expression(e *expr.Expr, kind, loc string, required bool) {
+	if e.Op == "path" {
 		a := i.resolve(e)
 		if a.path != "" {
 			// Infer the array even when a template only indexes into it.
-			for j, part := range e.path {
-				if part.index >= 0 {
+			for j, part := range e.Path {
+				if part.Index >= 0 {
 					prefix := *e
-					prefix.path = e.path[:j]
+					prefix.Path = e.Path[:j]
 					parent := i.resolve(&prefix)
 					i.add(parent.path, "array", loc, required && !parent.filtered)
 				}
@@ -241,16 +243,16 @@ func (i *inspector) expression(e *expr, kind, loc string, required bool) {
 		}
 		return
 	}
-	if e.op == "filter" && (e.name == "sum" || e.name == "where" || e.name == "group_by" || e.name == "sort") && len(e.args) > 1 {
-		if key, ok := e.args[1].value.(string); ok {
-			source := i.source(e.args[0])
+	if e.Op == "filter" && (e.Name == "sum" || e.Name == "where" || e.Name == "group_by" || e.Name == "sort") && len(e.Args) > 1 {
+		if key, ok := e.Args[1].Value.(string); ok {
+			source := i.source(e.Args[0])
 			if source.path != "" {
 				hint := ""
-				if e.name == "sum" {
+				if e.Name == "sum" {
 					hint = "number"
 				}
-				if e.name == "where" {
-					switch e.args[2].value.(type) {
+				if e.Name == "where" {
+					switch e.Args[2].Value.(type) {
 					case bool:
 						hint = "boolean"
 					case string:
@@ -261,23 +263,23 @@ func (i *inspector) expression(e *expr, kind, loc string, required bool) {
 				}
 				path := source.path + "[]"
 				for _, k := range strings.Split(key, ".") {
-					path += property(k)
+					path += expr.Property(k)
 				}
-				i.add(path, hint, loc, required && !source.filtered && (e.name == "sum" || e.name == "sort"))
+				i.add(path, hint, loc, required && !source.filtered && (e.Name == "sum" || e.Name == "sort"))
 			}
 		}
 	}
-	for j, a := range e.args {
+	for j, a := range e.Args {
 		hint := ""
 		req := required
-		switch e.op {
+		switch e.Op {
 		case "filter":
-			if e.name == "default" {
+			if e.Name == "default" {
 				hint = kind
 				req = false
 			} else if j == 0 {
-				hint = filterTypes[e.name]
-			} else if e.name == "number" || e.name == "round" || e.name == "percent" {
+				hint = filterTypes[e.Name]
+			} else if e.Name == "number" || e.Name == "round" || e.Name == "percent" {
 				hint = "number"
 			}
 		case "in":
@@ -294,7 +296,7 @@ func (i *inspector) expression(e *expr, kind, loc string, required bool) {
 			hint = kind
 			req = false
 		case "unary":
-			if e.name == "-" {
+			if e.Name == "-" {
 				hint = "number"
 			}
 		}
@@ -333,8 +335,8 @@ func (i *inspector) visit(n *node, required bool) {
 	case "for", "page", "rows":
 		i.aliases = maps.Clone(outer)
 		var item alias
-		if n.value.op == "filter" && n.value.name == "group_by" {
-			item = i.source(n.value.args[0])
+		if n.value.Op == "filter" && n.value.Name == "group_by" {
+			item = i.source(n.value.Args[0])
 			item.group = true
 		} else {
 			item = i.source(n.value)
@@ -363,7 +365,7 @@ func (i *inspector) visit(n *node, required bool) {
 
 // Validate checks a JSON-compatible value against the inferred input schema.
 func (t *Template) Validate(data any) error {
-	m, err := normalize(data)
+	m, err := expr.Normalize(data)
 	if err != nil {
 		return err
 	}
@@ -375,17 +377,17 @@ func (t *Template) Validate(data any) error {
 func (t *Template) ValidateSchema(available *Schema) error {
 	for _, v := range t.compactInspect().Variables {
 		s := available
-		for _, part := range schemaSteps(v.Path) {
+		for _, part := range expr.SchemaSteps(v.Path) {
 			if s == nil {
 				return fmt.Errorf("unknown field %s", v.Path)
 			}
-			if part.index == -2 {
+			if part.Index == expr.AllItems {
 				if s.Type != "array" {
 					return fmt.Errorf("%s needs an array", v.Path)
 				}
 				s = s.Items
 			} else {
-				s = s.Properties[part.key]
+				s = s.Properties[part.Key]
 				if s == nil {
 					return fmt.Errorf("unknown field %s", v.Path)
 				}
